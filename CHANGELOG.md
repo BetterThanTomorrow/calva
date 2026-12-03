@@ -4,6 +4,8 @@ Changes to Calva.
 
 ## [Unreleased]
 
+- Fix: [Drag Sexp Backward/Forward moves a form together with the comments that belong to it](https://github.com/BetterThanTomorrow/calva/issues/3073)
+
 ## [2.0.613] - 2026-11-27
 
 - Fix: API evaluations with print options but no width wrap short results one element per line
