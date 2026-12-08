@@ -490,3 +490,18 @@ describe('Calva navigation and selection keybindings and printed code', () => {
     expect(elsewhere).toEqual([]);
   });
 });
+
+describe('Calva keybindings that override VS Code word deletion in line comments', () => {
+  it('ctrl+alt+backspace is not handled by Calva while the cursor is in a comment', () => {
+    const bindings = keybindings.filter(
+      ({ command, key }) => command === 'paredit.killSexpBackward' && key === 'ctrl+alt+backspace'
+    );
+    expect(bindings.length).toBe(1);
+    const expr = parseWhen(bindings[0].when);
+    const atoms = [...atomsOf(expr)].filter((atom) => atom !== 'calva:cursorInComment');
+    const holdsInComment = contexts(atoms).filter((context) =>
+      evaluate(expr, context.set('calva:cursorInComment', true))
+    );
+    expect(holdsInComment).toEqual([]);
+  });
+});
