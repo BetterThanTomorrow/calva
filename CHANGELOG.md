@@ -4,6 +4,8 @@ Changes to Calva.
 
 ## [Unreleased]
 
+- Fix: [Kill/Delete Sexp Backward (`ctrl+alt+backspace`) deletes the whole comment instead of a word](https://github.com/BetterThanTomorrow/calva/issues/3338)
+
 ## [2.0.613] - 2026-11-27
 
 - Fix: API evaluations with print options but no width wrap short results one element per line
