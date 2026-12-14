@@ -4,6 +4,8 @@ Changes to Calva.
 
 ## [Unreleased]
 
+- Fix: [Raw ANSI color codes in failed-test output (e.g. matcher-combinators) in the Output view, REPL window and Output channel](https://github.com/BetterThanTomorrow/calva/issues/3357)
+
 ## [2.0.614] - 2026-12-08
 
 - Fix: [Kill/Delete Sexp Backward (`ctrl+alt+backspace`) deletes the whole comment instead of a word](https://github.com/BetterThanTomorrow/calva/issues/3338)
