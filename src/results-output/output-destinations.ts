@@ -4,6 +4,7 @@
  */
 
 import * as path from 'path';
+import ansiRegex = require('ansi-regex');
 
 export type OutputDestination =
   | 'repl-window'
@@ -23,6 +24,14 @@ export function isWebviewOutputDestination(destination: string): boolean {
  * - A nested string[] element inside the array: path segments joined via path.join
  */
 export type OutputDestinationValue = string | (string | string[])[];
+
+/**
+ * Only the terminal renders ANSI escape codes. Everywhere else they would show up as raw text,
+ * e.g. `^[[31m` in matcher-combinators' output of a failed test.
+ */
+export function messageForDestination(destination: string, message: string): string {
+  return destination === 'terminal' ? message : message.replace(ansiRegex(), '');
+}
 
 export function normalizeDestinations(value: OutputDestinationValue): string[] {
   if (!Array.isArray(value)) {
