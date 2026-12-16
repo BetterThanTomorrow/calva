@@ -50,6 +50,7 @@ export type LspClient = {
   id: string;
   uri: vscode.Uri;
   client: vscode_lsp.LanguageClient;
+  started: Promise<void>;
   status: LspStatus;
 };
 export type LspClientStore = Map<string, LspClient>;
