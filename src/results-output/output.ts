@@ -13,7 +13,11 @@ import * as cider from '../nrepl/cider';
 import * as evaluatedCode from './evaluated-code';
 import * as errorOutput from './error-output';
 import * as infoLine from './info-line';
-import { isWebviewOutputDestination, messageForDestination } from './output-destinations';
+import {
+  destinationSupportsAnsi,
+  isWebviewOutputDestination,
+  messageForDestination,
+} from './output-destinations';
 
 export { nextEvaluationId } from './info-line';
 
@@ -313,10 +317,6 @@ export function getDestinationConfiguration(): OutputDestinationConfiguration {
 
 function asClojureLineComments(message: string) {
   return message.replace(/\n(?!$)/g, '\n; ');
-}
-
-function destinationSupportsAnsi(destination: string) {
-  return destination === 'terminal';
 }
 
 function messageContainsAnsi(message: string) {
