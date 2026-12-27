@@ -6,6 +6,7 @@ Changes to Calva.
 
 - Fix: [Stopping clojure-lsp during startup leaves the server running](https://github.com/BetterThanTomorrow/calva/issues/3361)
 - Bump deps-clj to v1.12.8.1691
+- Bump posthtml-parser to 0.13.2
 
 ## [2.0.614] - 2026-12-08
 
