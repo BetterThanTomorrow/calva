@@ -58,7 +58,6 @@ export async function prepareForJackInOrConnect() {
   }
   inspector.revealOnConnect();
   await outputWindow.initReplWindowDoc(decided.root);
-  await outputWindow.openReplWindowDoc();
   return decided.root.fsPath;
 }
 

@@ -28,4 +28,25 @@ function splitEditQueueForTextBatching(
   return [nextBatch, remainingEditQueue];
 }
 
-export { addToHistory, formatAsLineComments, splitEditQueueForTextBatching };
+/** Makes all line endings `\n`. VS Code ends a line at a lone `\r` too. */
+function normalizeLineEndings(text: string): string {
+  return text.replace(/\r\n?/g, '\n');
+}
+
+/** Returns the zero-based line and character after the last character in `text`. */
+function endOfText(text: string): { line: number; character: number } {
+  const normalized = normalizeLineEndings(text);
+  const lastLineStart = normalized.lastIndexOf('\n') + 1;
+  return {
+    line: normalized.split('\n').length - 1,
+    character: normalized.length - lastLineStart,
+  };
+}
+
+export {
+  addToHistory,
+  formatAsLineComments,
+  splitEditQueueForTextBatching,
+  normalizeLineEndings,
+  endOfText,
+};
