@@ -4615,7 +4615,7 @@
     "net": "1.0.2",
     "open": "^6.3.0",
     "parinfer": "^3.12.0",
-    "posthtml-parser": "^0.11.0",
+    "posthtml-parser": "^0.13.2",
     "semver": "^7.3.7",
     "strip-ansi": "^7.1.0",
     "tree-kill": "^1.2.2",
@@ -4644,7 +4644,6 @@
     "mocha": "^11.1.0",
     "mocha-junit-reporter": "^2.0.2",
     "mocha-multi-reporters": "^1.5.1",
-    "node-gyp": "^12.1.0",
     "onchange": "^7.1.0",
     "ovsx": "^1.3.0",
     "oxlint": "1.89.0",
@@ -4667,6 +4666,10 @@
       "minimatch": "^11.0.3"
     },
     "diff": "^8.0.0",
+    "mocha": {
+      "glob": "^14.0.6",
+      "minimatch": "^11.0.8"
+    },
     "serialize-javascript": "^7.0.3",
     "yauzl": "^3.4.0"
   }
