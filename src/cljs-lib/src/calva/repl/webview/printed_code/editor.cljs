@@ -2,11 +2,13 @@
   "The printed code's editor: a read-only CodeMirror editor in place of a printed code block, one at a time,
    with a cursor and selections that Paredit moves, drawn in the block's colors."
   (:require
+   [calva.repl.webview.auto-scroll :as auto-scroll]
    [calva.repl.webview.input.commands :as commands]
    [calva.repl.webview.input.editor :as input-editor]
    [calva.repl.webview.input.highlighting :as highlighting]
    [calva.repl.webview.printed-code.block-folds :as block-folds]
    [calva.repl.webview.printed-code.folds :as folds]
+   [calva.repl.webview.printed-code.place :as place]
    ["@codemirror/language" :refer [codeFolding foldedRanges foldEffect foldGutter foldKeymap foldService]]
    ["@codemirror/state" :refer [Compartment EditorSelection EditorState StateEffect StateField]]
    ["@codemirror/view" :refer [EditorView drawSelection keymap]]))
@@ -156,15 +158,20 @@
       (.removeAllRanges selection))))
 
 (defn unmount!
-  "Draws the printed code block again in place of the editor, with its folds, when there is one."
+  "Draws the printed code block again in place of the editor, with its folds, when there is one, scrolled as
+   far sideways as the editor. What shows at the top of the view stays there."
   [dispatch!]
   (when-let [{:keys [^js view ^js code]} @!editor]
-    (reset! !editor nil)
-    (block-folds/set-folds! code (folds-in view))
-    (.. code -style (removeProperty "display"))
-    (clear-selection-in! (.-dom view))
-    (.destroy view)
-    (dispatch! [:printed-code/ax.unmounted])))
+    (let [to-hold (place/to-hold-when-closing view code)
+          sideways (.. view -scrollDOM -scrollLeft)]
+      (reset! !editor nil)
+      (block-folds/set-folds! code (folds-in view))
+      (.. code -style (removeProperty "display"))
+      (clear-selection-in! (.-dom view))
+      (.destroy view)
+      (some->> to-hold (apply auto-scroll/hold-place!))
+      (set! (.-scrollLeft code) sideways)
+      (dispatch! [:printed-code/ax.unmounted]))))
 
 (defn unmount-in!
   "Draws the printed code block again in place of the editor, when the editor is in one of `elements`."
@@ -230,10 +237,14 @@
 
 (defn- mount!
   "Puts an editor with the text of the printed code `code` element, its `selections`, its folds, but for
-   `unfold`, and its `colors`, `{:ranges :marks}`, in place of the element, and gives it the focus."
+   `unfold`, and its `colors`, `{:ranges :marks}`, in place of the element, and gives it the focus. The line of
+   the cursor stays where it is, and the text as far sideways as it is scrolled."
   [dispatch! {:keys [^js code selections unfold colors]}]
   (unmount! dispatch!)
   (let [{:keys [ranges marks]} colors
+        cursor (second (first selections))
+        cursor-top (place/in-block code cursor)
+        sideways (.-scrollLeft code)
         state (.create EditorState #js {:doc (.-textContent code)
                                         :selection (editor-selection selections)
                                         :extensions (extensions dispatch!)})
@@ -255,7 +266,10 @@
     (when (seq ranges)
       (highlighting/set-layer! view :grammar ranges))
     (set-marks! view marks)
-    (.focus view)))
+    (.focus view)
+    (when cursor-top
+      (auto-scroll/hold-place! cursor-top #(place/in-editor view cursor)))
+    (set! (.. view -scrollDOM -scrollLeft) sideways)))
 
 (defn drawn!
   "Remembers that the printed `code` element is drawn with `colors`, `{:ranges :marks}`, for its editor to

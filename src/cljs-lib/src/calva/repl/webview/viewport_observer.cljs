@@ -4,6 +4,7 @@
    farther away are hidden from screen readers. The blocks are observed from the element that scrolls: the
    output's own scroller while the REPL Input is below it, else the document."
   (:require
+   [calva.repl.webview.auto-scroll :as auto-scroll]
    [calva.repl.webview.near-colors :as near-colors]))
 
 (defonce ^{:private true
@@ -32,13 +33,6 @@
     (when-not (some->> js/document.activeElement (.contains block))
       (.setAttribute block "aria-hidden" "true"))
     (.removeAttribute block "aria-hidden")))
-
-(defn- scroll-root
-  "Returns the element the output scrolls in."
-  []
-  (if (.. js/document -body -classList (contains "repl-input-on"))
-    (js/document.getElementById "output-scroller")
-    js/document))
 
 (defn- block?
   [^js node]
@@ -105,7 +99,7 @@
   [^js output-element margin]
   (disconnect!)
   (near-colors/forget-reports!)
-  (let [root (scroll-root)
+  (let [root (auto-scroll/scroll-root)
         blocks (js/IntersectionObserver. on-near-updates! #js {:root root :rootMargin margin})
         children (js/MutationObserver.
                   (fn [records]
@@ -114,7 +108,7 @@
                         (observe! blocks node))
                       (doseq [node (array-seq (.-removedNodes record)) :when (block? node)]
                         (.unobserve blocks node)))))
-        body (js/MutationObserver. #(when-not (identical? root (scroll-root))
+        body (js/MutationObserver. #(when-not (identical? root (auto-scroll/scroll-root))
                                       (start! output-element margin)))]
     (doseq [block (array-seq (.-children output-element))]
       (observe! blocks block))

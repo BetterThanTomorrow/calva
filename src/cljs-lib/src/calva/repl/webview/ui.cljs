@@ -754,10 +754,10 @@
   [^js dom-element {:error/keys [id] :as error}]
   (let [hiccup (error-element/element error)
         ^js existing (.querySelector dom-element (str "[data-error-id=\"" id "\"]"))]
+    (printed-code-editor/unmount-in! dispatch! (keep identity [existing]))
     (if existing
       (let [control (focused-control existing)
             ^js new-element (insert-hiccup! existing "afterend" hiccup)]
-        (printed-code-editor/unmount-in! dispatch! [existing])
         (block-folds/take-over-folds! new-element existing)
         (.remove existing)
         (request-missing-highlighting! new-element)
