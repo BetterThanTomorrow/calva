@@ -12,6 +12,7 @@ import * as lspState from '../state';
 import * as tokenFilter from './semantic-token-filter';
 import * as api from '../api';
 import * as replInputCopy from '../repl-input-copy';
+import { ensureServerExits, spawnServer } from './server-process';
 
 /**
  * This can potentially be used to replace or alter the automatic command instrumentation performed by the
@@ -99,29 +100,30 @@ class TestTreeFeature implements vscode_lsp.StaticFeature {
 // Cache for semantic token type, so we don't need to hit the LSP server every time
 let commentTokenType: number | null = null;
 
+// Run JARs with system Java; anything else execute directly
+const serverCommand = (lsp_server_path: string) =>
+  path.extname(lsp_server_path) === '.jar'
+    ? {
+        command: path.join(process.env.JAVA_HOME, 'bin', 'java'),
+        args: ['-jar', lsp_server_path],
+      }
+    : { command: lsp_server_path, args: [] };
+
 type CreateClientParams = {
   lsp_server_path: string;
   uri: vscode.Uri;
   id: string;
 };
 export const createClient = (params: CreateClientParams): defs.LspClient => {
-  // Run JARs with system Java; anything else execute directly
-  let serverOptions: vscode_lsp.ServerOptions;
-  if (path.extname(params.lsp_server_path) === '.jar') {
-    serverOptions = {
-      command: path.join(process.env.JAVA_HOME, 'bin', 'java'),
-      args: ['-jar', params.lsp_server_path],
-    };
-  } else {
-    serverOptions = {
-      command: params.lsp_server_path,
-    };
-  }
+  const serverProcess = spawnServer({
+    ...serverCommand(params.lsp_server_path),
+    cwd: params.uri.fsPath,
+  });
 
   const client = new vscode_lsp.LanguageClient(
     'clojure',
     'Clojure Language Client',
-    serverOptions,
+    () => serverProcess,
     {
       workspaceFolder: {
         uri: params.uri,
@@ -266,6 +268,17 @@ export const createClient = (params: CreateClientParams): defs.LspClient => {
 
   client.onRequest('window/showMessageRequest', messages.handleShowMessageRequest);
 
+  // vscode-languageclient sometimes stops the client by itself, such as when it fails to initialize.
+  // It reports Stopped when it begins to shut the server down, and waits two seconds for that.
+  client.onDidChangeState(({ newState }) => {
+    if (newState === vscode_lsp.State.Stopped) {
+      void serverProcess.then(
+        (server) => ensureServerExits(server, 4000),
+        () => undefined
+      );
+    }
+  });
+
   const started = client.start();
   void started.catch((err) => {
     console.error('Client failed to start', err);
@@ -276,6 +289,7 @@ export const createClient = (params: CreateClientParams): defs.LspClient => {
     uri: params.uri,
     client,
     started,
+    serverProcess,
     get status() {
       return utils.lspClientStateToStatus(client.state);
     },

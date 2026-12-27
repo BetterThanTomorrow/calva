@@ -96,10 +96,13 @@ const restartHandler = async (
     return;
   }
 
-  const stopped = await stopClient(clients, id);
-  if (stopped) {
-    await startHandler(stopped.uri);
+  const client = clients.get(id);
+  if (!client) {
+    return;
   }
+
+  await stopClient(clients, id);
+  await startHandler(client.uri);
 };
 
 async function showServerInfo(clients: defs.LspClientStore, id: string) {
