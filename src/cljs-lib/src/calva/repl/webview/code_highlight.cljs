@@ -120,7 +120,7 @@
       (.insertRule the-sheet (str "." (color-class color) " { color: " color "; }") (.. the-sheet -cssRules -length)))
     (swap! !sheet-colors into new-colors)))
 
-(defn- part-node
+(defn part-node
   "Returns the DOM node of a part of `spans`: a text, or a span with its class."
   [part]
   (if (string? part)

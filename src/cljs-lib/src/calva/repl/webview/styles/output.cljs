@@ -93,7 +93,7 @@
                         :overflow-wrap :anywhere}]]])
 
 (def code
-  "Printed code, in the editor's colors, with its copy button at the top right."
+  "Printed code, in the editor's colors, with its copy button at the top right, and its folds."
   [[:.output-code-block {:position :relative}]
 
    [:code.output-code {:display :block
@@ -102,7 +102,32 @@
                        :font-family "var(--vscode-editor-font-family, monospace)"
                        :font-size "calc(var(--vscode-editor-font-size, 12px) * var(--calva-output-font-scale, 1))"
                        :color "var(--vscode-editor-foreground)"
-                       :background-color "var(--vscode-editor-background)"}]])
+                       :background-color "var(--vscode-editor-background)"}
+    ;; In the padding at the left, where printed code's editor has it
+    [:.printed-code-fold-marker {:position :absolute
+                                 :left 0
+                                 :width "1em"
+                                 :height "1lh"
+                                 :display :flex
+                                 :align-items :center
+                                 :justify-content :center
+                                 :cursor :pointer}
+     [:svg {:width "0.9em"
+            :height "0.9em"
+            :fill "var(--vscode-icon-foreground, #c5c5c5)"}]]]
+
+   ;; Folded text takes no room, and is still there for the view's find
+   [".printed-code-folded[hidden]" {:display :inline-block
+                                    :width 0
+                                    :height 0
+                                    :overflow :hidden
+                                    :vertical-align :baseline}]
+   ["body.copying .printed-code-folded[hidden]" {:display :inline
+                                                 :content-visibility :visible}]
+   [:.printed-code-fold-placeholder {:cursor :pointer}
+    ["&::before" {:content "\"…\""
+                  :padding [[0 "1px"]]
+                  :color "var(--vscode-editor-foldPlaceholderForeground, var(--vscode-descriptionForeground))"}]]])
 
 (def greeting
   "The greeting at the top of the view."

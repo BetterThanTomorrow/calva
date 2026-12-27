@@ -2,12 +2,12 @@
   "The printed code's editor: a read-only CodeMirror editor in place of a printed code block, one at a time,
    with a cursor and selections that Paredit moves, drawn in the block's colors."
   (:require
-   [calva.repl.webview.error-element :as error-element]
    [calva.repl.webview.input.commands :as commands]
    [calva.repl.webview.input.editor :as input-editor]
    [calva.repl.webview.input.highlighting :as highlighting]
+   [calva.repl.webview.printed-code.block-folds :as block-folds]
    [calva.repl.webview.printed-code.folds :as folds]
-   ["@codemirror/language" :refer [codeFolding foldGutter foldKeymap foldService]]
+   ["@codemirror/language" :refer [codeFolding foldedRanges foldEffect foldGutter foldKeymap foldService]]
    ["@codemirror/state" :refer [Compartment EditorSelection EditorState StateEffect StateField]]
    ["@codemirror/view" :refer [EditorView drawSelection keymap]]))
 
@@ -23,19 +23,29 @@
   !drawn-colors (js/WeakMap.))
 
 
+(defn- clicked-selections
+  "Returns the page's selection as offsets in the text of the `code` element, outside its folds, or nil when it
+   reaches outside the element, as a drag across blocks does."
+  [^js code]
+  (let [selection (js/window.getSelection)
+        anchor (.-anchorNode selection)
+        focus (.-focusNode selection)]
+    (when (and anchor focus (.contains code anchor) (.contains code focus))
+      [(mapv #(folds/outside-folds (block-folds/folds-of code) %)
+             [(text-offset code anchor (.-anchorOffset selection))
+              (text-offset code focus (.-focusOffset selection))])])))
+
 (defn clicked-block
-  "Returns `{:code :selections :colors}` for a click `event` in a printed code block, with the page's
-   selection as offsets in the text of its `code` element, or nil when the selection reaches outside it, as
-   a drag across blocks does."
+  "Returns `{:code :selections :unfold :colors}` for a click `event` in a printed code block, or nil. A click
+   on a fold unfolds it, with the cursor where it starts. Any other has the page's selection, and is nil when
+   that reaches outside the block."
   [^js event]
   (when-let [^js code (some-> ^js (.-target event) (.closest "code.output-code"))]
-    (let [selection (js/window.getSelection)
-          anchor (.-anchorNode selection)
-          focus (.-focusNode selection)]
-      (when (and anchor focus (.contains code anchor) (.contains code focus))
+    (let [[from :as fold] (block-folds/clicked-fold (.-target event))]
+      (when-let [selections (if fold [[from from]] (clicked-selections code))]
         {:code code
-         :selections [[(text-offset code anchor (.-anchorOffset selection))
-                       (text-offset code focus (.-focusOffset selection))]]
+         :selections selections
+         :unfold fold
          :colors (.get !drawn-colors code)}))))
 
 (def ^:private theme
@@ -73,6 +83,8 @@
                                           :border "none"
                                           :margin "0"
                                           :padding "0 1px"}
+               ;; On the baseline it makes a line with a fold a pixel higher than the block has it
+               ".cm-widgetBuffer" #js {:verticalAlign "text-top"}
                ".cm-cursor, .cm-dropCursor" #js {:borderLeftColor "var(--vscode-editorCursor-foreground)"}
                "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground"
                #js {:backgroundColor "var(--vscode-editor-selectionBackground)"}}))
@@ -90,22 +102,13 @@
                                   forms
                                   (.-effects transaction)))}))
 
-(defn- fold-marker
-  "Returns the fold gutter's chevron of a form that is `open?`, or folded."
-  [open?]
-  (let [marker (js/document.createElement "span")]
-    (set! (.-className marker) (str "printed-code-fold-marker " (if open? "open" "folded")))
-    (set! (.-innerHTML marker) (str "<svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\""
-                                    error-element/chevron-path "\"/></svg>"))
-    marker))
-
 (def ^:private folding
   #js [forms-field
        (.of foldService (fn [^js state line-start line-end]
                           (when-let [[from to] (folds/fold-at (.field state forms-field) line-start line-end)]
                             #js {:from from :to to})))
        (codeFolding #js {:placeholderText "…"})
-       (foldGutter #js {:markerDOM fold-marker
+       (foldGutter #js {:markerDOM block-folds/marker
                         ;; A press in the gutter keeps the focus, which would close the editor if it left
                         :domEventHandlers #js {:mousedown (constantly true)}
                         :foldingChanged (fn [^js update]
@@ -128,12 +131,38 @@
   [^js state]
   (mapv (fn [^js r] [(.-anchor r) (.-head r)]) (.. state -selection -ranges)))
 
+(defn- fold!
+  "Folds the `folds` in the editor `view`. They can be in any order, while CodeMirror only takes them sorted."
+  [^js view folds]
+  (.dispatch view #js {:effects (into-array (for [[from to] (sort folds)]
+                                              (.of foldEffect #js {:from from :to to})))}))
+
+(defn- folds-in
+  "Returns the folds of the editor `view`."
+  [^js view]
+  (let [!folds (atom [])]
+    (.between (foldedRanges (.-state view)) 0 (.. view -state -doc -length)
+              (fn [from to]
+                (swap! !folds conj [from to])
+                js/undefined))
+    @!folds))
+
+(defn- clear-selection-in!
+  "Clears the page's selection when it is in `element`, which is about to go. Else the browser leaves the
+   cursor next to the block, and doesn't move it for a click at the end of the block's text."
+  [^js element]
+  (let [selection (js/window.getSelection)]
+    (when (.contains element (.-anchorNode selection))
+      (.removeAllRanges selection))))
+
 (defn unmount!
-  "Draws the printed code block again in place of the editor, when there is one."
+  "Draws the printed code block again in place of the editor, with its folds, when there is one."
   [dispatch!]
   (when-let [{:keys [^js view ^js code]} @!editor]
     (reset! !editor nil)
+    (block-folds/set-folds! code (folds-in view))
     (.. code -style (removeProperty "display"))
+    (clear-selection-in! (.-dom view))
     (.destroy view)
     (dispatch! [:printed-code/ax.unmounted])))
 
@@ -200,9 +229,9 @@
   (.dispatch view #js {:effects (.of input-editor/set-bracket-marks (highlighting/mark-decorations ranges))}))
 
 (defn- mount!
-  "Puts an editor with the text of the printed code `code` element, its `selections`, and its `colors`,
-   `{:ranges :marks}`, in place of the element, and gives it the focus."
-  [dispatch! {:keys [^js code selections colors]}]
+  "Puts an editor with the text of the printed code `code` element, its `selections`, its folds, but for
+   `unfold`, and its `colors`, `{:ranges :marks}`, in place of the element, and gives it the focus."
+  [dispatch! {:keys [^js code selections unfold colors]}]
   (unmount! dispatch!)
   (let [{:keys [ranges marks]} colors
         state (.create EditorState #js {:doc (.-textContent code)
@@ -218,6 +247,7 @@
                                (not (.closest code ".evaluated-code-container")))
                       (folds/outermost-form (.-textContent code)))]
       (.dispatch view #js {:effects (.of set-forms-effect [fold])}))
+    (fold! view (remove #{unfold} (block-folds/folds-of code)))
     (.after code (.-dom view))
     (.. code -style (setProperty "display" "none"))
     (reset! !editor {:view view :code code})

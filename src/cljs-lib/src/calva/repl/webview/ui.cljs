@@ -13,6 +13,7 @@
    [calva.repl.webview.keybindings-note :as keybindings-note]
    [calva.repl.webview.near-colors :as near-colors]
    [calva.repl.webview.output-cap :as output-cap]
+   [calva.repl.webview.printed-code.block-folds :as block-folds]
    [calva.repl.webview.printed-code.editor :as printed-code-editor]
    [calva.repl.webview.spinner :as spinner]
    [calva.repl.webview.stdout :as stdout]
@@ -319,7 +320,7 @@
                          (color-with-grammar! code colors))
         ranges (do (remember! (remembered-key code) {:ranges []})
                    (set! (.. code -dataset -highlighted) "plain"))
-        :else (do (set! (.-textContent code) (.-textContent code))
+        :else (do (block-folds/set-code! code)
                   (set! (.. code -dataset -highlighted) "uncolored"))))))
 
 (defn set-semantic-tokens!
@@ -745,15 +746,19 @@
   (when (and element (.contains element js/document.activeElement))
     (.. js/document -activeElement (getAttribute "data-control"))))
 
+(declare dispatch!)
+
 (defn render-error!
   "Draws `error`, in place of its earlier element if there is one, keeping focus on the control
-   that had it."
+   that had it, and the folds of its printed code."
   [^js dom-element {:error/keys [id] :as error}]
   (let [hiccup (error-element/element error)
         ^js existing (.querySelector dom-element (str "[data-error-id=\"" id "\"]"))]
     (if existing
       (let [control (focused-control existing)
             ^js new-element (insert-hiccup! existing "afterend" hiccup)]
+        (printed-code-editor/unmount-in! dispatch! [existing])
+        (block-folds/take-over-folds! new-element existing)
         (.remove existing)
         (request-missing-highlighting! new-element)
         (some-> (.querySelector new-element (str "[data-control=\"" control "\"]")) .focus))
@@ -774,8 +779,6 @@
   (when-let [^js element (js/document.getElementById keybindings-note/element-id)]
     (set! (.-innerHTML element) "")
     (some->> (keybindings-note/element custom) (insert-hiccup! element "beforeend"))))
-
-(declare dispatch!)
 
 (defn- forget-blocks!
   "Drops what the page keeps for the removed output `blocks`: colors and semantic tokens of their code, raw
