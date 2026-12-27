@@ -1,5 +1,4 @@
 import * as vscode from 'vscode';
-import * as assert from 'assert';
 import * as path from 'path';
 import * as mocha from 'mocha';
 import * as docMirror from '../../../doc-mirror';
@@ -82,25 +81,27 @@ suite('Load File Command Test', () => {
     }
   }
 
-  async function getReplWindowText() {
-    const replWindowDoc = await outputWindow.openReplWindowDoc();
-    return docMirror.getDocument(replWindowDoc).document.getText();
+  async function waitForResultsInReplWindow(count: number) {
+    await testUtil.waitForCondition(
+      async () => {
+        const replWindowDoc = await outputWindow.openReplWindowDoc();
+        const text = docMirror.getDocument(replWindowDoc).document.getText();
+        return (text.match(/; bar/g) || []).length >= count;
+      },
+      10_000,
+      50,
+      `Timed out waiting for "; bar" to appear ${count} time(s) in the REPL window`
+    );
   }
 
   test('execute calva.loadFile with repl-window output and verify results', async function () {
     await performJackIn('repl-window');
     await testUtil.openFile(testFilePath);
     await vscode.commands.executeCommand('calva.loadFile');
-    let text = await getReplWindowText();
-    assert.ok(text.includes('; bar'), 'Output should contain evaluation result from first load');
+    await waitForResultsInReplWindow(1);
     await testUtil.openFile(testFilePath);
     await vscode.commands.executeCommand('calva.loadFile');
-    text = await getReplWindowText();
-    const occurrences = (text.match(/; bar/g) || []).length;
-    assert.ok(
-      occurrences >= 2,
-      `Expected "; bar" to appear at least twice, but found ${occurrences} times.`
-    );
+    await waitForResultsInReplWindow(2);
   });
 
   test('execute calva.loadFile twice with terminal output', async function () {

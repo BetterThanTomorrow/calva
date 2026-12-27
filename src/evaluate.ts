@@ -931,7 +931,7 @@ async function loadFileCommand(fileArg?: unknown) {
       sessionKey,
       who
     );
-    await output.replWindowAppendPrompt();
+    void output.replWindowAppendPrompt();
     return result;
   } else {
     if (silent) {
