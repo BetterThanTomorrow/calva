@@ -1,7 +1,10 @@
 (ns calva.repl.input.core-test
   (:require
+   [calva.repl.input.chord-starts :as chord-starts]
    [calva.repl.input.core :as sut]
    [calva.repl.input.host :as host]
+   [calva.repl.webview.core :as webview]
+   [calva.repl.webview.sidebar :as sidebar]
    [calva.util :as util]
    [cljs.test :refer-macros [deftest testing is]]))
 
@@ -33,3 +36,32 @@
         (finally
           (reset! host/!state state-before)
           (reset! host/!adapter adapter-before))))))
+
+(deftest output-chords-test
+  (let [state-before @host/!state
+        adapter-before @host/!adapter
+        !posted (atom [])]
+    (try
+      (with-redefs [util/vscode-context (atom (fake-vscode-context []))
+                    util/vscode (atom fake-vscode)
+                    webview/output-view-webview-panel (atom :view)
+                    sidebar/output-sidebar-webview-view (atom :sidebar)
+                    webview/post-message-to-webview (fn [webview-host message]
+                                                      (swap! !posted conj [webview-host message]))]
+        (sut/init! #js {})
+        (reset! !posted [])
+        (swap! host/!state assoc :repl-input/chord-keybindings
+               (chord-starts/by-first-key [{:key "cmd+k cmd+m"}
+                                           {:key "ctrl+k a" :when "activeWebviewPanelId == 'calva.output-view'"}]))
+        (is (= #{[:view {:command/name "output-chords" :output/chords #{"meta+k" "ctrl+k"}}]
+                 [:sidebar {:command/name "output-chords" :output/chords #{"meta+k"}}]}
+               (set @!posted))
+            "Each view gets the keys that start a chord in its output when the keybindings have changed")
+        (reset! !posted [])
+        (swap! host/!state assoc :repl-input/last-focused "output-view")
+        (is (= [] @!posted)
+            "and nothing when something else has"))
+      (finally
+        (remove-watch host/!state ::sut/output-chords)
+        (reset! host/!state state-before)
+        (reset! host/!adapter adapter-before)))))

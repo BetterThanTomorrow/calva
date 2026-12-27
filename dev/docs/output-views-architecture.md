@@ -15,7 +15,7 @@ The page runs in a webview, from its own shadow-cljs build. The code that create
 
 | Where | Code | What it does |
 | --- | --- | --- |
-| Webview, build `:repl-output-ui` | `src/cljs-lib/src/calva/repl/webview/main.cljs` | The build's `:init-fn`. Adds the tooltip, starts `ui`, registers the REPL Input's effect handler, posts `page-loaded`, mounts the REPL Input. The build writes `repl-output-ui/js/main.js` |
+| Webview, build `:repl-output-ui` | `src/cljs-lib/src/calva/repl/webview/main.cljs` | The build's `:init-fn`. Adds the tooltip, starts `ui`, registers the effect handlers of the REPL Input and the chords, listens for chords, posts `page-loaded`, mounts the REPL Input. The build writes `repl-output-ui/js/main.js` |
 | | `ui.cljs` | Takes the extension's messages, dispatches actions, runs the effects that draw the DOM, posts to the extension |
 | | `app_db.cljs` | The db and `handle-action`, pure: which effects a message or a click leads to |
 | | `error_element.cljs`, `stacktrace.cljs` | Errors with their causes and frames. `stacktrace` is pure and is used on the extension side too |
@@ -33,6 +33,7 @@ The page runs in a webview, from its own shadow-cljs build. The code that create
 | | `stdout.cljs` | Stdout's blocks of up to 10,000 characters, and their runs |
 | | `throttle.cljs` | `throttle-fn`, for the scrolling and the trim that don't need to run on every append |
 | | `folding.cljs` | Which evaluation results show folded, and what a folded result says. The extension uses it too |
+| | `chords.cljs` | Cancels the keys of chords, such as `cmd+k cmd+m`, so they act in VS Code only. See Chords in `repl-input-architecture.md` |
 | | `input/*.cljs` | The REPL Input |
 | | `printed_code/*.cljs` | Printed code's editor, which a click puts in place of a printed code block, for Paredit to move and select in, and to fold |
 | | `styles_reload.cljs` | A preload of the build in development: renders the views' styles into the page again after each code reload |
@@ -104,6 +105,7 @@ Each view has four message listeners on the extension side: `image-host/listen-f
 | `set-code-theme` | The active theme's palette key, which tells when printed code needs coloring again, and its color for function names, which stack frames take |
 | `output-highlighting`, `output-semantic-tokens` | Printed code's colors, `[id ranges]` for each code element, from the grammar and from clojure-lsp |
 | `keybindings-note` | The keybindings note, `:keybindings-note/custom`: the user's custom keybindings of commands the Output views handle, each with `:reaches-output-views?` and the `when` clause of Calva's own binding of the command. Empty, the note goes away |
+| `output-chords` | The keys that start a chord while the output has the focus, `:output/chords`. The REPL Input and printed code get theirs with their command keys |
 | `set-word-wrap`, `set-image-display` | The view's word wrap and image display |
 | `set-accessibility-support` | Whether screen readers can read the output, how many lines around the visible output they read, and the note they get when they can't |
 | `set-max-output-characters` | The output cap. The page trims to it at once |
@@ -120,7 +122,7 @@ Each view has four message listeners on the extension side: `image-host/listen-f
 | `output-highlight` | Asks for the grammar's colors of code elements, `[id text]` each |
 | `output-semantic-tokens` | Asks for the semantic tokens of code elements, `[id text ns session-key]` each |
 | `read-keybindings-again` | The keybindings note's button. The extension reads the keybindings again for the REPL Inputs and printed code, and posts `keybindings-note` to every view |
-| `page-loaded` | The page's script has run, before the REPL Input mounts. The extension logs it on the trail, forgets the view's printed code (`printed-code/forget!`), since the page's versions start over, and gives the page what it needs: the settings (`settings-messages`), `repl-input-enabled`, `set-code-theme`, `clear-output-view` and the view's part of the output log. It reads the user's keybindings and posts the view `keybindings-note` |
+| `page-loaded` | The page's script has run, before the REPL Input mounts. The extension logs it on the trail, forgets the view's printed code (`printed-code/forget!`), since the page's versions start over, and gives the page what it needs: the settings (`settings-messages`), `repl-input-enabled`, `output-chords`, `set-code-theme`, `clear-output-view` and the view's part of the output log. It reads the keybindings, posts `output-chords` when they have changed, and posts the view `keybindings-note` |
 | `repl-input-*` | The REPL Input's messages |
 
 `ui/handle-message` dispatches with a `case`. A command name it doesn't know is logged to the webview's console and ignored. A new message from the extension needs its case there. Most cases dispatch an action in `app_db.cljs`. The answers to image requests call `deliver-host-request!` with no action, and the `repl-input-*` actions are in `webview/input/actions.cljs`.

@@ -881,8 +881,8 @@
        (case command-name
          "clear-output-view"    (dispatch! [:msg/clear-output-view])
          "set-code-theme"       (dispatch! [:msg/set-code-theme message-data])
-         "output-highlighting"  (dispatch! [:msg/output-highlighting message-data])
-         "output-semantic-tokens" (dispatch! [:msg/output-semantic-tokens message-data])
+         ("output-highlighting" "output-semantic-tokens") (dispatch! [(keyword "msg" command-name) message-data])
+         "output-chords"        (dispatch! [:chords/ax.set-output-chords message-data])
          "set-word-wrap"        (dispatch! [:msg/set-word-wrap message-data])
          "set-base-font-scale"  (dispatch! [:msg/set-base-font-scale message-data])
          "adjust-font-size"     (dispatch! [:msg/adjust-font-size message-data])

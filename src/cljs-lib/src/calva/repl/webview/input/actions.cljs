@@ -66,6 +66,13 @@
               [:repl-input/fx.set-editing (select-keys settings [:multi-cursor-modifier :word-separators])]
               [:repl-input/fx.set-completion (completion-config db)]]}))
 
+(defn- set-command-keys
+  [db command-keys]
+  (let [{:keys [chords] :as command-keys} (input-keys/command-keys command-keys)]
+    {:uf/db (assoc db :repl-input/command-keys command-keys)
+     :uf/fxs [[:repl-input/fx.set-command-keys command-keys]
+              [:chords/fx.set-chord-starts :repl-input chords]]}))
+
 (defn- handle-completion-action
   "Handles the actions of the completion list and its docs, and of go to definition."
   [db [action-type payload]]
@@ -300,9 +307,7 @@
     (set-editor-settings db payload)
 
     :repl-input/ax.set-command-keys
-    (let [command-keys (input-keys/command-keys payload)]
-      {:uf/db (assoc db :repl-input/command-keys command-keys)
-       :uf/fxs [[:repl-input/fx.set-command-keys command-keys]]})
+    (set-command-keys db payload)
 
     :repl-input/ax.run-command
     {:uf/db db

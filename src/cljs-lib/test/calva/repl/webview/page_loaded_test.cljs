@@ -1,5 +1,6 @@
 (ns calva.repl.webview.page-loaded-test
   (:require
+   [calva.repl.input.chord-starts :as chord-starts]
    [calva.repl.input.host :as input-host]
    [calva.repl.webview.core :as sut]
    [calva.repl.webview.output-log :as output-log]
@@ -23,7 +24,10 @@
                   sut/post-message-to-webview (fn [host message]
                                                 (is (= webview-host host))
                                                 (swap! !posted conj message))
-                  input-host/enabled? (constantly true)]
+                  input-host/enabled? (constantly true)
+                  input-host/load-keybindings! #(swap! !posted conj :keybindings-loaded)
+                  input-host/!state (atom {:repl-input/settings {}
+                                           :repl-input/chord-keybindings (chord-starts/by-first-key [{:key "cmd+k cmd+m"}])})]
       (output-log/log! "output-view" (stdout "the view's"))
       (output-log/log! "output-sidebar" (stdout "the sidebar's"))
       (output-log/log! "output-view" (stdout "the view's latest"))
@@ -37,13 +41,16 @@
                       {:command/name "set-accessibility-support" :accessibility-support? true}
                       {:command/name "set-max-output-characters" :max-output-characters 5000}
                       {:command/name "repl-input-enabled" :repl-input/id "output-view" :repl-input/enabled? true}
+                      {:command/name "output-chords" :output/chords #{"meta+k"}}
                       {:color-theme-kind 2 :webview-panel webview-host}
                       {:command/name "clear-output-view"}
                       (stdout "the view's")
-                      (stdout "the view's latest")]]
+                      (stdout "the view's latest")
+                      :keybindings-loaded]]
         (@!listener #js {:command "page-loaded"})
         (is (= expected @!posted)
-            "A loaded page gets the settings, the code theme, and after a clear, the view's logged output")
+            (str "A loaded page gets the settings, the chords, the code theme, and after a clear, the view's logged "
+                 "output, and the keybindings are read, for the chords also without a REPL Input"))
         (reset! !posted [])
         (@!listener #js {:command "page-loaded"})
         (is (= expected @!posted)

@@ -67,23 +67,22 @@
 
 (deftest command-keys-test
   (testing "keys bound to Calva commands whose when clauses hold while the REPL Input has focus"
-    (is (= {:keys #{"cmd+/" "ctrl+w" "alt+right" "backspace" "ctrl+alt+c"} :chords #{"ctrl+alt+c"}}
+    (is (= #{"cmd+/" "ctrl+w" "alt+right" "backspace" "ctrl+alt+c"}
            (keys-for settings))))
   (testing "follows the settings"
     (is (= #{"ctrl+w" "ctrl+right" "ctrl+alt+c"}
-           (:keys (keys-for (assoc settings
-                                   "calva.paredit.hijackVSCodeDefaults" false
-                                   "calva.paredit.defaultKeyMap" "original")))))
-    (is (= {:keys #{} :chords #{}}
+           (keys-for (assoc settings
+                            "calva.paredit.hijackVSCodeDefaults" false
+                            "calva.paredit.defaultKeyMap" "original"))))
+    (is (= #{}
            (keys-for (assoc settings "calva.keybindingsEnabled" false)))))
   (testing "follows the cursor contexts and the selections of the REPL Input"
     (is (= #{"cmd+/" "ctrl+alt+c"}
-           (:keys (keys-for settings (assoc-in record [:repl-input/cursor-contexts "calva:cursorInComment"] true)))))
+           (keys-for settings (assoc-in record [:repl-input/cursor-contexts "calva:cursorInComment"] true))))
     (is (= #{"cmd+/" "ctrl+w" "alt+right" "ctrl+alt+c"}
-           (:keys (keys-for settings (assoc record :repl-input/selections [[1 1] [3 3]]))))))
+           (keys-for settings (assoc record :repl-input/selections [[1 1] [3 3]])))))
   (testing "follows the REPL connection"
-    (is (= {:keys #{"cmd+/" "ctrl+w" "alt+right" "backspace" "ctrl+alt+c" "ctrl+alt+space"}
-            :chords #{"ctrl+alt+c" "ctrl+alt+space"}}
+    (is (= #{"cmd+/" "ctrl+w" "alt+right" "backspace" "ctrl+alt+c" "ctrl+alt+space"}
            (sut/command-keys mac-keybindings
                              (sut/context {:repl-input/settings settings :repl-input/connected? true} record))))))
 
@@ -93,11 +92,14 @@
                                  {:command "paredit.slurpSexpForward" :key "ctrl+alt+."
                                   :when "calva:replInputFocused"}])]
     (is (= #{"ctrl+alt+right" "ctrl+alt+."}
-           (:keys (sut/command-keys keybindings (sut/context {:repl-input/settings {}} record))))
+           (sut/command-keys keybindings (sut/context {:repl-input/settings {}} record)))
         "The REPL Input has focus by default")
     (is (= #{"ctrl+alt+right"}
-           (:keys (sut/command-keys keybindings (sut/context {:repl-input/settings {}} record "calva:printedCodeFocused"))))
-        "Printed code has the keys whose when clauses hold with its own context key")))
+           (sut/command-keys keybindings (sut/context {:repl-input/settings {}} record "calva:printedCodeFocused")))
+        "Printed code has the keys whose when clauses hold with its own context key")
+    (is (= #{}
+           (sut/command-keys keybindings (sut/context {:repl-input/settings {}} record nil)))
+        "The output has neither")))
 
 (deftest calva-keybindings-test
   (testing "VS Code's resolved keybindings for the manifest's commands, with the keys resolved for the keyboard layout"
@@ -105,8 +107,8 @@
            (sut/calva-keybindings manifest-keybindings resolved-keybindings))))
   (testing "resolved when clauses evaluate as the manifest's do"
     (is (= #{"shift+cmd+7"}
-           (:keys (sut/command-keys (sut/parsed (sut/calva-keybindings manifest-keybindings resolved-keybindings))
-                                    (sut/context {:repl-input/settings settings} record)))))))
+           (sut/command-keys (sut/parsed (sut/calva-keybindings manifest-keybindings resolved-keybindings))
+                             (sut/context {:repl-input/settings settings} record))))))
 
 (def commands
   (set (map :command manifest-keybindings)))
@@ -154,12 +156,29 @@
                 {:key ["alt+right"] :command "-paredit.forwardSexp"}]))))
     (testing "a user's keybinding holds in the REPL Input when its when clause does"
       (is (= #{"shift+alt+right"}
-             (:keys (sut/command-keys (sut/parsed (sut/with-user-keybindings [] commands
-                                                    [{:key "shift+alt+right" :command "paredit.forwardSexp"
-                                                      :when "calva:replInputFocused || editorTextFocus"}
-                                                     {:key "shift+alt+left" :command "paredit.forwardSexp"
-                                                      :when "editorTextFocus && editorLangId == 'clojure'"}]))
-                                      (sut/context {:repl-input/settings settings} record))))))))
+             (sut/command-keys (sut/parsed (sut/with-user-keybindings [] commands
+                                             [{:key "shift+alt+right" :command "paredit.forwardSexp"
+                                               :when "calva:replInputFocused || editorTextFocus"}
+                                              {:key "shift+alt+left" :command "paredit.forwardSexp"
+                                               :when "editorTextFocus && editorLangId == 'clojure'"}]))
+                               (sut/context {:repl-input/settings settings} record)))))))
+
+(deftest removal-entries-test
+  (let [defaults [{:key "ctrl+k ctrl+s" :command "openKeybindings"}
+                  {:key "ctrl+k ctrl+m" :command "maximize"}]
+        with-user #(sut/with-user-keybindings %1 (constantly true) %2)]
+    (testing "an entry that removes keybindings binds no key itself"
+      (is (= [{:key "ctrl+k ctrl+m" :command "maximize"}]
+             (with-user defaults [{:key "ctrl+k ctrl+s" :command "-openKeybindings"}])))
+      (is (= defaults
+             (with-user defaults [{:key "ctrl+k" :command "-someExtension.command"}]))
+          "also when it removes nothing"))
+    (testing "an extension's entry among the defaults removes the default it names"
+      (is (= [{:key "ctrl+k ctrl+s" :command "openKeybindings"}]
+             (with-user (conj defaults {:key "ctrl+k ctrl+m" :command "-maximize"}) []))))
+    (testing "an entry without a command keeps the key from its other keybindings, so it binds the key"
+      (is (= (conj defaults {:key "ctrl+k" :command ""})
+             (with-user defaults [{:key "ctrl+k" :command ""}]))))))
 
 (deftest output-views-custom-keybindings-test
   (let [user [{:key "shift+alt+right" :command "paredit.forwardSexp"

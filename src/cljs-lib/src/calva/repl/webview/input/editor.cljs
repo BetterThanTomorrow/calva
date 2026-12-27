@@ -76,32 +76,19 @@
 
 (defonce ^:private command-keys-compartment (Compartment.))
 
-(defn- keydown-event
-  [^js event]
-  {:key (.-key event)
-   :code (.-code event)
-   :ctrl? (.-ctrlKey event)
-   :shift? (.-shiftKey event)
-   :alt? (.-altKey event)
-   :meta? (.-metaKey event)
-   :composing? (.-isComposing event)})
-
 (defn command-keys-handler
   "Leaves the `command-keys` to VS Code, before CodeMirror's keymap sees them."
   [command-keys]
-  (let [!pending-chord? (volatile! false)]
-    (.highest Prec
-              (.domEventHandlers EditorView
-                                 #js {:keydown (fn [^js event ^js view]
-                                                 (let [{:keys [cancel? pending-chord?]}
-                                                       (input-keys/keydown command-keys
-                                                                           @!pending-chord?
-                                                                           (assoc (keydown-event event)
-                                                                                  :completion-list? (completion/open? (.-state view))))]
-                                                   (vreset! !pending-chord? pending-chord?)
-                                                   (when cancel?
-                                                     (.preventDefault event))
-                                                   cancel?))}))))
+  (.highest Prec
+            (.domEventHandlers EditorView
+                               #js {:keydown (fn [^js event ^js view]
+                                               (let [command-key? (input-keys/command-key?
+                                                                   command-keys
+                                                                   (assoc (input-keys/keydown-event event)
+                                                                          :completion-list? (completion/open? (.-state view))))]
+                                                 (when command-key?
+                                                   (.preventDefault event))
+                                                 command-key?))})))
 
 (defonce ^:private close-brackets-compartment (Compartment.))
 

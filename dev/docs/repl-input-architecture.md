@@ -10,7 +10,7 @@ The REPL Input is behind `calva.outputViews.replInput`, a setting with one value
 
 - The setting alone turns the REPL Input on or off for a view. A change of the setting mounts or unmounts it in the views that are open.
 - The REPL Input's keybindings need `calva:replInputFocused`, and its commands in the palette need it or the last focused place (see Focus). Neither can hold without a mounted REPL Input, so with the setting off no key reaches it and none of its commands shows.
-- `calva.repl.input.core/init!` runs at every activation, whatever the setting: it loads the history and the kept code, and starts the setting and terminal focus listeners. VS Code's resolved keybindings are read when a REPL Input mounts.
+- `calva.repl.input.core/init!` runs at every activation, whatever the setting: it loads the history and the kept code, and starts the setting and terminal focus listeners. VS Code's resolved keybindings are read when the page of an Output view loads, and when a REPL Input mounts.
 
 ## Three places
 
@@ -36,7 +36,9 @@ The namespaces are `calva.repl.input.<name>`.
 | `focus` | The focus decisions, pure |
 | `setting` | The setting, pure |
 | `config` | Reads the settings, the resolved keybindings, the stored history and the kept code |
-| `command-keys`, `when-clause` | Which keys VS Code gets, from the keybindings and their `when` clauses, pure |
+| `command-keys`, `when-clause` | The keys of Calva's keybindings that VS Code gets, by their `when` clauses, pure |
+| `chord-starts` | The keys that start a chord, whoever's keybinding it is, pure |
+| `page-keys` | The command keys and chords of each place in an Output view's page: the REPL Input, printed code and the output, pure |
 | `brackets` | Which brackets close themselves, and the bracket styles, pure |
 | `evaluate`, `evaluations` | Evaluating, stdin, interrupting, and what the REPL Input shows of its evaluations |
 | `history`, `recall` | The history entries, and recalling them |
@@ -55,7 +57,7 @@ The namespaces are `calva.repl.webview.input.<name>`.
 | --- | --- |
 | `editor` | The CodeMirror view: mounting, the compartments that settings reconfigure, the `:repl-input/fx.*` effects, giving the focus back, and `render-controls!`, which renders the controls around CodeMirror into `#repl-input` with Replicant. CodeMirror's element comes after them, and Replicant leaves it alone. While the REPL Input is on, the actions that change what the controls show emit `:repl-input/fx.render-controls` with `actions/controls-state`. The controls' clicks and the menu's `toggle` are actions, through Replicant's dispatch; the stdin input's keys and the sash's drag are functions made once per mount |
 | `actions` | The `:repl-input/ax.*` actions, pure, on the Output view's db |
-| `keys` | Which keydowns to leave to VS Code |
+| `keys` | Which keydowns to leave to VS Code, pure. `calva.repl.webview.chords` uses it too |
 | `commands` | CodeMirror's keymap, and the named commands that VS Code's keys run through Calva's keybindings |
 | `history` | Walking the history, and the lock or following that a shown entry asks for |
 | `context` | The controls as hiccup, from `actions/controls-state`: the sash, the stdin input, and the context line with the namespace indicator, its menu, the spinner and stop button that show while an evaluation runs, and the play button. Whether the menu is open, `:repl-input/namespace-menu-open?`, and whether the sash is dragged, `:repl-input/dragging?`, are in the app-db |
@@ -118,7 +120,7 @@ A key typed while an edit is on its way makes that edit stale, and the webview d
 
 ### How a Calva command edits the REPL Input
 
-1. A keydown reaches CodeMirror. `keys/keydown` matches it against the command keys. When a Calva command owns the key, the editor cancels it with `preventDefault`, and VS Code still resolves its keybinding.
+1. A keydown reaches CodeMirror. `keys/command-key?` matches it against the command keys. When a Calva command owns the key, the editor cancels it with `preventDefault`, and VS Code still resolves its keybinding. The keys of chords are cancelled before that (see Chords).
 2. VS Code runs the command, like `paredit.slurpSexpForward`, since its `when` clause holds with `calva:replInputFocused`.
 3. `wrapPareditCommand` sees `replInput.hasFocus()` and calls `replInput.editFocused` with the command's handler.
 4. `host/edit-focused!` makes a `StringDocument` from the record (`repl-input-document.ts`), runs the handler on it, and when the text or selections changed, `take-edit!` posts `repl-input-edit`.
@@ -126,11 +128,19 @@ A key typed while an edit is on its way makes that edit stale, and the webview d
 
 Every change from the webview derives the record the same way. The brackets come from the rainbow painter Calva paints files with, with the indent guides and the guides of the forms around the cursors when `calva.highlight.rainbowIndentGuides` and `highlightActiveIndent` ask for them. The webview paints them by class from a stylesheet with the bracket colors (`calva.repl.webview.code-brackets`, which the printed code uses too). A guide marks the character at its column, and its class draws a line at that character's left edge.
 
-The command keys come from `config/read-keybindings+`: VS Code's resolved keybindings, `vscode://defaultsettings/keybindings.json`, which have the keys for the user's keyboard layout, or the manifest's keys for the platform when those can't be read, with the user's own keybindings applied. `command-keys/command-keys` keeps the keys of the bindings whose `when` clause holds in the REPL Input's context: the settings (as `config.*`), `paredit:keyMap`, the cursor contexts, `calva:replInputFocused`, `calva:connected` and `editorHasMultipleSelections`.
+The command keys come from the `:repl-input/keybindings` of `config/read-keybindings+`: Calva's keybindings among VS Code's resolved ones, `vscode://defaultsettings/keybindings.json`, which have the keys for the user's keyboard layout, or the manifest's keys for the platform when those can't be read, with the user's own keybindings applied. `command-keys/command-keys` keeps the keys of the bindings whose `when` clause holds in the REPL Input's context: the settings (as `config.*`), `paredit:keyMap`, the cursor contexts, `calva:replInputFocused`, `calva:connected` and `editorHasMultipleSelections`.
 
 VS Code gives extensions no API for the user's keybindings, so `config/read-user-keybindings+` reads the user's `keybindings.json`. VS Code gives the extension host the default profile's global storage, so the user's folder is two levels up from `globalStorageUri`. `config/keybindings-path` finds the file of the workspace's profile from `globalStorage/storage.json` there (`profileAssociations` and `userDataProfiles`), and falls back to the default profile's. `command-keys/with-user-keybindings` adds the user's keybindings of the manifest's commands, with their `when` clauses, and leaves out the defaults that a `-<command>` entry removes. VS Code runs a user's keybinding whatever the command keys are, since it gets every keydown from the webview. The command keys only keep CodeMirror from acting on the key too. In a remote window the user's keybindings are on the other machine, and the REPL Input has Calva's defaults only.
 
 Keys no Calva command owns stay with CodeMirror: its standard keymap for cursor moves and selections, and the REPL Input's own commands for VS Code's line editing, which `calva.replInput.<name>` runs through `repl-input-run-command` and `commands/by-name`. `calva.replInput.deleteBackward` and `deleteForward` exist because `paredit.deleteBackward` and `paredit.deleteForward` are text editor commands, which don't run without an active text editor.
+
+### Chords
+
+A chord is a keybinding of more than one key, such as `cmd+k cmd+m`. VS Code gets every keydown in a webview, whether the page cancels it or not. In its own windows it also cancels both keys of a chord, so they do nothing else. In an Output view the page has to do that. A key that isn't cancelled goes on to the operating system after VS Code has it: on macOS, `cmd+m` then minimizes the window.
+
+`calva.repl.webview.chords` listens for keydowns on the document, before CodeMirror sees them, and cancels a chord's first key, and the next key, whatever it is, when it comes within five seconds, as long as VS Code waits. A window that loses the focus stops waiting. It has the keys that start a chord by the place with the focus: the output, printed code's editor, or the REPL Input. The extension sends them, in the output's `output-chords` message and in the `:chords` of the two editors' command keys, whenever the state they come from changes.
+
+`chord-starts` decides which keys they are, from the `:repl-input/chord-keybindings` of `config/read-keybindings+`: all of VS Code's resolved keybindings, with the user's own applied, for the first keys that some chord starts with. A `-<command>` entry removes keybindings, and binds no key itself. VS Code takes the last of a key's keybindings whose `when` clause holds, whether it is a chord or a single key, and so does `chord-starts/chord-starts`. Extensions can't ask VS Code for its context keys, so `chord-starts/context` has what is known: Calva's own keys, the settings, which view has the focus, and that no place elsewhere has it, such as an editor, a terminal or the Explorer. `when-clause/known-truth` says that a clause holds, that it doesn't, or, with nil, that it can't be known. A term with an operator that `when-clause` doesn't cover can't be known, while the terms around it can still decide. A chord with a clause that can't be known doesn't count, and a single key with one does. The worst that can happen is then that a chord's second key also acts in the page, and never that a key someone types gets lost.
 
 ## Context and routing
 
@@ -250,9 +260,9 @@ A lock without a source file has no current file. It routes as Calva routes with
 
 - A message from the webview: post it from an action with `post` in `webview/input/actions.cljs`, and take it in `input/messages.cljs`.
 - A message to the webview: `host/post-to-view!`, a case in `ui/handle-message`, an action in `webview/input/actions.cljs`, and an effect in `editor/exec-effect!` when it changes CodeMirror. `post-to-view!` reaches only the views in `!views`, those with a mounted REPL Input or focused printed code.
-- A key: either a CodeMirror keymap in the webview, like the history keys in `editor.cljs`'s `extensions`, or a `calva.replInput.<name>` VS Code command with a keybinding, which runs a command in `commands/by-name` through `repl-input-run-command`. A local keymap needs no round trip, but the user can't rebind it, and it never sees a key that is among the command keys, since those are cancelled before CodeMirror's keymap. A VS Code command follows the user's keybindings and shows in the palette.
+- A key: either a CodeMirror keymap in the webview, like the history keys in `editor.cljs`'s `extensions`, or a `calva.replInput.<name>` VS Code command with a keybinding, which runs a command in `commands/by-name` through `repl-input-run-command`. A local keymap needs no round trip, but the user can't rebind it, and it never sees a key that is among the command keys, since those are cancelled before CodeMirror's keymap, and neither does it see the keys of a chord. A VS Code command follows the user's keybindings and shows in the palette.
 - A Calva editing command in the REPL Input: commands that go through `wrapPareditCommand` already work. Others branch on `replInput.hasFocus()` and run on an `EditableDocument` with `replInput.editFocused`.
-- A keybinding for an editing or evaluation command: its `when` clause needs `(editorLangId == clojure && editorTextFocus || calva:replInputFocused)`, which `src/extension-test/unit/editing-keybindings-test.ts` checks. A context key the REPL Input's context doesn't have counts as unset, and `when_clause.cljs` reads only the operators Calva's keybindings use today.
+- A keybinding for an editing or evaluation command: its `when` clause needs `(editorLangId == clojure && editorTextFocus || calva:replInputFocused)`, which `src/extension-test/unit/editing-keybindings-test.ts` checks. A context key the REPL Input's context doesn't have counts as unset. `when_clause.cljs` reads `&&`, `||`, `!`, `==`, `!=` and `=~`, and a clause with another operator doesn't hold.
 - An evaluation command: wrap it in `extension.ts` with `replInput.evaluatingWhenFocused`.
 - A TS function that cljs-lib needs: add it to the adapter in `initReplInput`, and to `fake-adapter` in `src/cljs-lib/test/calva/repl/input/host_fixtures.cljs`.
 - A cljs-lib function that TS needs: add it to `:exports` in `shadow-cljs.edn`.

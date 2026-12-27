@@ -26,9 +26,15 @@
   (let [commands (set (map :command keybindings))]
     (filterv (comp commands :command) resolved-keybindings)))
 
-(defn- chord-ids
+(defn key-ids
+  "Returns the keys of `k`, a keybinding's key, in order, as key ids. A chord has several."
   [k]
   (mapv keys/key-id (string/split (string/trim k) #"\s+")))
+
+(defn- removal?
+  "True for a keybinding of `-<command>`, which removes keybindings of the command."
+  [{:keys [command]}]
+  (string/starts-with? (str command) "-"))
 
 (defn- removes?
   "True when the user's keybinding `removal`, of `-<command>`, removes `binding`: one of the command, whose
@@ -39,8 +45,8 @@
          (nil? removal-key) true
          (not (string? removal-key)) false
          (string/blank? removal-key) true
-         :else (let [removal-chords (chord-ids removal-key)]
-                 (= removal-chords (take (count removal-chords) (chord-ids key)))))))
+         :else (let [removal-ids (key-ids removal-key)]
+                 (= removal-ids (take (count removal-ids) (key-ids key)))))))
 
 (defn- parses?
   [when-clause]
@@ -50,15 +56,24 @@
                 (catch :default _ false)))))
 
 (defn with-user-keybindings
-  "Returns Calva's `keybindings` with the user's `user-keybindings`, as keybindings.json has them, applied:
-   the ones with a key for one of the `commands` and a when clause that parses added, and the ones a
-   `-<command>` entry removes left out."
+  "Returns `keybindings` with the user's `user-keybindings`, as keybindings.json has them, applied: the ones
+   with a key for a command that is one of the `commands`, a predicate, and a when clause that parses added,
+   and the ones a `-<command>` entry removes left out, with those entries. Extensions can have such entries
+   among the `keybindings` too."
   [keybindings commands user-keybindings]
-  (let [removals (filter #(string/starts-with? (str (:command %)) "-") user-keybindings)
-        additions (filter #(and (commands (:command %)) (string? (:key %)) (parses? (:when %))) user-keybindings)]
-    (into (filterv (fn [binding] (not-any? #(removes? % binding) removals)) keybindings)
-          (map #(select-keys % [:key :command :when]))
-          additions)))
+  (let [removals (filter removal? (concat keybindings user-keybindings))
+        removed? (fn [binding]
+                   (or (removal? binding)
+                       (some #(removes? % binding) removals)))
+        addition? (fn [{:keys [key command] when-clause :when :as keybinding}]
+                    (and (not (removal? keybinding))
+                         (commands command)
+                         (string? key)
+                         (parses? when-clause)))]
+    (into (filterv (complement removed?) keybindings)
+          (comp (filter addition?)
+                (map #(select-keys % [:key :command :when])))
+          user-keybindings)))
 
 (def ^:private output-views-context-keys
   ["calva:replInputFocused" "calva:printedCodeFocused"])
@@ -104,25 +119,24 @@
 
 (defn context
   "The context while the REPL Input of `record` has focus, or the printed code of `record` with the
-   `focused-context` `calva:printedCodeFocused`, under the `settings`, a map from setting keys to values,
-   and while the REPL is `connected?`."
+   `focused-context` `calva:printedCodeFocused`, or neither when it is nil, under the `settings`, a map from
+   setting keys to values, and while the REPL is `connected?`."
   ([state record]
    (context state record "calva:replInputFocused"))
   ([{:repl-input/keys [settings connected?]} {:repl-input/keys [cursor-contexts selections]} focused-context]
    (merge (update-keys settings #(str "config." %))
           (update-vals context-settings settings)
           cursor-contexts
-          {focused-context true
-           "calva:connected" (boolean connected?)
+          (when focused-context
+            {focused-context true})
+          {"calva:connected" (boolean connected?)
            "editorHasMultipleSelections" (< 1 (count selections))})))
 
 (defn command-keys
-  "Returns `{:keys :chords}`. `:keys` has the first key of each of the parsed `keybindings` that hold in
-   `context`. `:chords` has the ones of those that start a chord."
+  "Returns the first key of each of the parsed `keybindings` that hold in `context`."
   [keybindings context]
-  (let [held (keep (fn [{:keys [key] :when-clause/keys [expr]}]
-                     (when (when-clause/holds? expr context) key))
-                   keybindings)
-        chords (map #(string/split (string/trim %) #"\s+") held)]
-    {:keys (into #{} (map first) chords)
-     :chords (into #{} (keep #(when (next %) (first %))) chords)}))
+  (into #{}
+        (keep (fn [{:keys [key] :when-clause/keys [expr]}]
+                (when (when-clause/holds? expr context)
+                  (first (string/split (string/trim key) #"\s+")))))
+        keybindings))

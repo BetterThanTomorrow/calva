@@ -4,6 +4,7 @@
    [calva.repl.input.config :as config]
    [calva.repl.input.highlighting :as highlighting]
    [calva.repl.input.host :as host]
+   [calva.repl.input.page-keys :as page-keys]
    [calva.repl.input.printed-code :as printed-code]
    [calva.repl.input.recall :as recall]
    [calva.repl.input.reveal :as reveal]
@@ -33,6 +34,14 @@
                    ", output-sidebar " (host/on-or-off "output-sidebar")))
   (apply-to-output-view!)
   (apply-to-output-sidebar!))
+
+(defn- post-chords-on-change!
+  "Posts each Output view which keys start a chord while its output has the focus, when that can have changed."
+  [_ _ before after]
+  (when (page-keys/changed? before after)
+    (doseq [[view-id webview-host] {"output-view" @webview/output-view-webview-panel
+                                    "output-sidebar" @sidebar/output-sidebar-webview-view}]
+      (webview/post-message-to-webview webview-host (page-keys/output-chords-message after view-id)))))
 
 (defn- create-setting-change-listener
   []
@@ -72,6 +81,7 @@
   [^js adapter]
   (host/set-adapter! adapter)
   (printed-code/init!)
+  (add-watch host/!state ::output-chords post-chords-on-change!)
   (recall/load-history!)
   (reveal/load-evaluated-code!)
   (.. ^js @util/vscode-context -subscriptions (push (create-setting-change-listener)))
