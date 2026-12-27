@@ -266,7 +266,8 @@ export const createClient = (params: CreateClientParams): defs.LspClient => {
 
   client.onRequest('window/showMessageRequest', messages.handleShowMessageRequest);
 
-  void client.start().catch((err) => {
+  const started = client.start();
+  void started.catch((err) => {
     console.error('Client failed to start', err);
   });
 
@@ -274,6 +275,7 @@ export const createClient = (params: CreateClientParams): defs.LspClient => {
     id: params.id,
     uri: params.uri,
     client,
+    started,
     get status() {
       return utils.lspClientStateToStatus(client.state);
     },
