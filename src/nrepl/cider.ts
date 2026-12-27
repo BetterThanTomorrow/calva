@@ -1,3 +1,5 @@
+import * as _ from 'lodash';
+
 // https://github.com/clojure-emacs/cider-nrepl/blob/a740583c3aa8b582f3097611787a276775131d32/src/cider/nrepl/middleware/test.clj#L45
 export interface TestSummary {
   ns: number;
@@ -323,6 +325,11 @@ export function detailedMessage(result: TestResult): string | undefined {
     }
   }
   return messages.length > 0 ? messages.join('\n') : undefined;
+}
+
+// Return the result with `f` applied to all its texts, also those inside its diffs.
+export function mapTexts(result: TestResult, f: (text: string) => string): TestResult {
+  return _.cloneDeepWith(result, (value) => (typeof value === 'string' ? f(value) : undefined));
 }
 
 // Return a short message that can be shown to user as a Diagnostic.

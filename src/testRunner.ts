@@ -71,6 +71,11 @@ export function assertionName(result: cider.TestResult): string {
   return 'assertion';
 }
 
+// For VS Code's own views, which show color codes as text
+function withoutColorCodes(result: cider.TestResult): cider.TestResult {
+  return cider.mapTexts(result, util.stripAnsi);
+}
+
 function existingUriForNameSpace(
   controller: vscode.TestController,
   nsName: string
@@ -125,7 +130,7 @@ async function onTestResult(
     return;
   }
 
-  failures.forEach((result) => {
+  failures.map(withoutColorCodes).forEach((result) => {
     const assertionId = test.id + '/' + result.index;
     const assertion = controller.createTestItem(assertionId, assertionName(result), uri);
     test.children.add(assertion);
@@ -228,7 +233,7 @@ async function reportTests(
           }
 
           if (resultsForTest.type === 'fail') {
-            recordDiagnostic(resultsForTest);
+            recordDiagnostic(withoutColorCodes(resultsForTest));
           }
         }
       }

@@ -13,6 +13,7 @@ Changes to Calva.
 - Fix: [`cmd+k cmd+m` with the focus in an Output view also minimizes the window](https://github.com/BetterThanTomorrow/calva/issues/3341)
 - Fix: [Weird behavior when clicking and folding long outputs in the REPL output view](https://github.com/BetterThanTomorrow/calva/issues/3349)
 - Fix: The Output views show color codes as text in an error's causes
+- Fix: The Problems panel and the Test Explorer show color codes as text in failed tests
 
 ## [2.0.614] - 2026-12-08
 
