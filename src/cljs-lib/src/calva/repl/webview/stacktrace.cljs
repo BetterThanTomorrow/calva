@@ -14,11 +14,21 @@
       (update :file-url not-empty)
       (update :flags set)))
 
+(defn- without-color-codes
+  "Returns `cause` with its message and ex-data as they read without the terminal's color codes."
+  [cause]
+  (reduce (fn [cause k]
+            (cond-> cause
+              (string? (k cause)) (update k str/replace #"\u001b\[[\d;]*m" "")))
+          cause
+          [:message :data]))
+
 (defn cause-data
-  "Returns `cause`, a keywordized cause message from cider-nrepl, with nil for bencode's empty
-   list, and `:flags` as a set."
+  "Returns `cause`, a keywordized cause message from cider-nrepl, without color codes, with nil for bencode's
+   empty list, and `:flags` as a set."
   [cause]
   (-> (nil-for-empty (dissoc cause :id :session))
+      without-color-codes
       (update :stacktrace #(mapv frame-data %))))
 
 (defn has-frames?
