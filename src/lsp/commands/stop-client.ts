@@ -34,7 +34,11 @@ const shutdownServer = async ({ id, client }: LspClient, timeoutMs: number) => {
   }
 };
 
-const stopServer = async (client: LspClient, timeoutMs: number) => {
+/**
+ * Stops the client's server. The server is killed if it doesn't finish starting, shut down and exit,
+ * within `timeoutMs` for each.
+ */
+export const stopServer = async (client: LspClient, timeoutMs = 2000) => {
   // vscode-languageclient rejects stop() while initialize is pending. A running client is stopped
   // right away, so that its status is Stopped when stopClient() returns its promise.
   const hasStarted =
@@ -50,11 +54,10 @@ const stopServer = async (client: LspClient, timeoutMs: number) => {
 };
 
 /**
- * Stops the client with the given `id`, and its server. The server is killed if it doesn't finish
- * starting, shut down and exit, within `timeoutMs` for each. The client stays in `clients` until the
- * server is gone.
+ * Stops the client with the given `id`, and its server, as `stopServer` does. The client stays in
+ * `clients` until the server is gone, unless another client replaces it.
  */
-export const stopClient = async (clients: LspClientStore, id: string, timeoutMs = 2000) => {
+export const stopClient = async (clients: LspClientStore, id: string, timeoutMs?: number) => {
   const client = clients.get(id);
   if (!client) {
     return;

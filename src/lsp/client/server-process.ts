@@ -8,8 +8,13 @@ type ServerCommand = {
   cwd: string;
 };
 
-const isDirectory = (dir: string) =>
-  fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false;
+const isDirectory = (dir: string) => {
+  try {
+    return fs.statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+};
 
 /**
  * Starts a clojure-lsp server, in `cwd` if that is a directory on disk. Rejects when the command

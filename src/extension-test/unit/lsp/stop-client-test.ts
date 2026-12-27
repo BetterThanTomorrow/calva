@@ -19,12 +19,10 @@ const createClient = (overrides: Partial<LspClient>): LspClient => ({
   ...overrides,
 });
 
-const spawnIdleServer = () =>
-  spawnServer({
-    command: process.execPath,
-    args: ['-e', 'setInterval(() => {}, 1000)'],
-    cwd: process.cwd(),
-  });
+const spawnNode = (script: string) =>
+  spawnServer({ command: process.execPath, args: ['-e', script], cwd: process.cwd() });
+
+const spawnIdleServer = () => spawnNode('setInterval(() => {}, 1000)');
 
 describe('stopping a clojure-lsp client', () => {
   it('keeps the project occupied until initialization and shutdown finish', async () => {
@@ -85,6 +83,33 @@ describe('stopping a clojure-lsp client', () => {
       expect(server.signalCode).toBe('SIGKILL');
       expect(clients.has('project')).toBe(false);
     });
+  });
+
+  it('gives a server time to exit after the shutdown', async () => {
+    const server = await spawnNode('setTimeout(() => process.exit(7), 300)');
+    const client = createClient({ serverProcess: Promise.resolve(server) });
+
+    await stopClient(new Map([['project', client]]), 'project');
+    expect(server.exitCode).toBe(7);
+  });
+
+  it('does not show the errors that killing the server causes', async () => {
+    const server = await spawnIdleServer();
+    const shown: unknown[] = [];
+    const languageClient = {
+      clientOptions: {},
+      error: (_message: string, _data: unknown, showNotification: unknown) =>
+        shown.push(showNotification),
+    } as unknown as LspClient['client'];
+    server.once('exit', () => languageClient.error('Connection got closed', undefined, 'force'));
+    const client = createClient({
+      ...unresponsive['does not finish starting'],
+      client: languageClient,
+      serverProcess: Promise.resolve(server),
+    });
+
+    await stopClient(new Map([['project', client]]), 'project', timeoutMs);
+    expect(shown).toEqual([false]);
   });
 
   it('removes a client whose server could not be started', async () => {

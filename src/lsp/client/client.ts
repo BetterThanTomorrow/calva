@@ -12,7 +12,8 @@ import * as lspState from '../state';
 import * as tokenFilter from './semantic-token-filter';
 import * as api from '../api';
 import * as replInputCopy from '../repl-input-copy';
-import { ensureServerExits, spawnServer } from './server-process';
+import { stopServer } from '../commands/stop-client';
+import { spawnServer } from './server-process';
 
 /**
  * This can potentially be used to replace or alter the automatic command instrumentation performed by the
@@ -120,6 +121,14 @@ export const createClient = (params: CreateClientParams): defs.LspClient => {
     cwd: params.uri.fsPath,
   });
 
+  // vscode-languageclient sometimes gives up on the server by itself, such as when initialize fails
+  // or the connection breaks. Waiting for the process lets the library's own stop() get going first.
+  const stopAbandonedServer = () =>
+    void serverProcess.then(
+      () => stopServer(lspClient),
+      () => undefined
+    );
+
   const client = new vscode_lsp.LanguageClient(
     'clojure',
     'Clojure Language Client',
@@ -141,6 +150,8 @@ export const createClient = (params: CreateClientParams): defs.LspClient => {
       errorHandler: {
         error: (err, message) => {
           console.error('Clojure-lsp languageclient failed to start', err, message);
+          // The library can't stop a client that is starting.
+          stopAbandonedServer();
           return {
             action: vscode_lsp.ErrorAction.Shutdown,
           };
@@ -268,14 +279,9 @@ export const createClient = (params: CreateClientParams): defs.LspClient => {
 
   client.onRequest('window/showMessageRequest', messages.handleShowMessageRequest);
 
-  // vscode-languageclient sometimes stops the client by itself, such as when it fails to initialize.
-  // It reports Stopped when it begins to shut the server down, and waits two seconds for that.
   client.onDidChangeState(({ newState }) => {
     if (newState === vscode_lsp.State.Stopped) {
-      void serverProcess.then(
-        (server) => ensureServerExits(server, 4000),
-        () => undefined
-      );
+      stopAbandonedServer();
     }
   });
 
@@ -284,7 +290,7 @@ export const createClient = (params: CreateClientParams): defs.LspClient => {
     console.error('Client failed to start', err);
   });
 
-  return {
+  const lspClient: defs.LspClient = {
     id: params.id,
     uri: params.uri,
     client,
@@ -294,4 +300,5 @@ export const createClient = (params: CreateClientParams): defs.LspClient => {
       return utils.lspClientStateToStatus(client.state);
     },
   };
+  return lspClient;
 };
