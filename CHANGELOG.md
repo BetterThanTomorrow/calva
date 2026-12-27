@@ -9,6 +9,7 @@ Changes to Calva.
 - Bump posthtml-parser to 0.13.2
 - Fix: The REPL window sometimes opens by itself when jacking in or connecting
 - Fix: [New output view has raw color codes in matcher-combinators output](https://github.com/BetterThanTomorrow/calva/issues/3357)
+- Fix: [The Output View loses its output when it is moved to another window](https://github.com/BetterThanTomorrow/calva/issues/3343)
 
 ## [2.0.614] - 2026-12-08
 

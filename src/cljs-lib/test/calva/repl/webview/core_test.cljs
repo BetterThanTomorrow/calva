@@ -414,22 +414,6 @@
         (is (= 1 (count calls)))
         (is (fn? (type (ffirst calls))))))))
 
-(deftest page-loaded-posts-repl-input-state
-  (let [!listener (atom nil)
-        !posted (atom [])
-        webview-host #js {:webview #js {:onDidReceiveMessage #(reset! !listener %)
-                                        :postMessage #(swap! !posted conj (reader/read-string %))}}
-        setting #js {"output-view" true}]
-    (with-redefs [util/vscode (atom #js {:workspace #js {:getConfiguration (fn [_section] #js {:get (fn [_setting] setting)})}})]
-      (sut/listen-for-page-loaded! webview-host "output-view")
-      (@!listener #js {:command "repl-input-changed"})
-      (is (empty? @!posted)
-          "Other messages are left to the other listeners")
-      (@!listener #js {:command "page-loaded"})
-      (is (match? [{:command/name "repl-input-enabled" :repl-input/id "output-view" :repl-input/enabled? true}]
-                  @!posted)
-          "A loaded page gets the REPL Input's state from the setting"))))
-
 (deftest initialize-webview-panel-test
   (testing "Given a context and a webview panel,"
     (let [on-did-dispose-spy (spy/spy)
@@ -515,11 +499,8 @@
           (is (= webview-panel-stub @sut/output-view-webview-panel)))
         (testing "Should call reveal on webview panel with expected args"
           (is (spy/called-once-with? reveal-spy nil true)))
-        (testing "Should call set-code-theme! when creating and revealing the webview panel"
-          (let [calls (spy/calls set-code-theme!-spy)]
-            (is (= 2 (count calls)))
-            (is (every? #(= expected-context (first %)) calls))
-            (is (every? #(= expected-theme-args (second %)) calls)))))))
+        (testing "Should call set-code-theme! when revealing the webview panel"
+          (is (spy/called-once-with? set-code-theme!-spy expected-context expected-theme-args))))))
   (testing "When the webview panel already exists,"
     (let [reveal-spy (spy/spy)
           set-code-theme!-spy (spy/spy)
@@ -647,11 +628,11 @@
       (sut/end-evaluation 7)
       (reset! posted [])
       (sut/append #js {:outputCategory "evalOut"} "after opening")
-      (is (= [["new-panel" (stdout "before closing")]
-              ["new-panel" (output-messages/evaluation-ended-message 7)]
-              ["new-panel" (stdout "after opening")]]
-             @posted)
-          "A new panel gets the logged output, with what ended while the view was closed, before the new output")
+      (is (= [["new-panel" (stdout "after opening")]] @posted)
+          "A new panel gets the new output. Its page gets the logged output when it has loaded")
+      (is (= [(stdout "before closing") (output-messages/evaluation-ended-message 7) (stdout "after opening")]
+             (output-log/messages "output-view"))
+          "The log has what ended while the view was closed too, in order")
       (sut/clear-output-view)
       (is (= [] (output-log/messages "output-view"))
           "Clearing the Output View clears its log"))))
