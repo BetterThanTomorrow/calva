@@ -7,6 +7,7 @@ Changes to Calva.
 ## [2.0.614] - 2026-12-08
 
 - Fix: [Kill/Delete Sexp Backward (`ctrl+alt+backspace`) deletes the whole comment instead of a word](https://github.com/BetterThanTomorrow/calva/issues/3338)
+- Bump deps-clj to v1.12.8.1686
 
 ## [2.0.613] - 2026-11-27
 
