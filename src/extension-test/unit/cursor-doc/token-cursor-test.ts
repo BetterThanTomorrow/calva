@@ -1178,6 +1178,18 @@ describe('Token Cursor', () => {
         const topLevelRanges = cursor.rangesForTopLevelForms().flat();
         expectLib.expect(topLevelRanges).toEqual([0, 8]);
       });
+      it('Ranges come to an end at an unmatched bracket after a reader tag', () => {
+        // This ran out of memory when opening such code as a notebook
+        const cursor = tokenCursor.createStringCursor('(a) #foo ) b');
+        const rangeEnds = cursor.rangesForTopLevelForms().map(([_start, end]) => end);
+        expectLib.expect(rangeEnds).toEqual([3, 9]);
+      });
+      it('Ranges do not include the forms after an unmatched bracket in a list', () => {
+        // When the list is a rich comment, Run All would evaluate them
+        const cursor = tokenCursor.createStringCursor('(a) (b [c) (d) e)');
+        const rangeEnds = cursor.rangesForTopLevelForms().map(([_start, end]) => end);
+        expectLib.expect(rangeEnds).toEqual([3, 10]);
+      });
     });
     describe('atTopLevel', () => {
       it('Returns true when at top level', () => {

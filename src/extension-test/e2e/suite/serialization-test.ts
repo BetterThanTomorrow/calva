@@ -10,6 +10,7 @@ import _ = require('lodash');
 const tester = new notebookProvider.NotebookProvider();
 const suiteName = 'notebook';
 const decoder = new TextDecoder();
+const encoder = new TextEncoder();
 
 const ignoreList = ['highlight_test.clj'];
 
@@ -55,5 +56,29 @@ suite('serialization', () => {
 
       assert.equal(decoder.decode(serializedNotebook), decoder.decode(fileBuffer));
     }
+  });
+
+  test('input equals output for unbalanced code', async () => {
+    for (const content of [
+      '(ns a)\n1#foo )\n(def b 1)\n',
+      '(ns a)\n\n(comment\n  [inc 1)\n  :rcf)\n\n(def b 1)\n',
+      '(ns a)\n\n(comment\n  (inc 1)\n  [dec 2)\n  (inc 3)\n  :rcf)\n',
+    ]) {
+      const notebook = await tester.deserializeNotebook(encoder.encode(content), null);
+      const serializedNotebook = await tester.serializeNotebook(notebook, null);
+
+      assert.equal(decoder.decode(serializedNotebook), content);
+    }
+  });
+
+  test('an unbalanced rich comment keeps its code out of Run All', async () => {
+    const content = '(ns a)\n\n(comment\n  (inc 1)\n  [dec 2)\n  (inc 3)\n  :rcf)\n';
+    const { cells } = await tester.deserializeNotebook(encoder.encode(content), null);
+
+    const cellsToRun = cells.filter((cell) => !cell.metadata.richComment);
+    assert.deepEqual(
+      cellsToRun.map((cell) => cell.value),
+      ['(ns a)']
+    );
   });
 });

@@ -911,8 +911,10 @@ export class LispTokenCursor extends TokenCursor {
   rangesForTopLevelForms(): [number, number][] {
     const cursor = new LispTokenCursor(this.doc, 0, 0);
     const ranges: [number, number][] = [];
-    while (cursor.forwardSexp()) {
-      const end = cursor.offsetStart;
+    let end = -1;
+    // In unbalanced code, stepping back and forward again can end before the end of the form
+    while (cursor.forwardSexp() && cursor.offsetStart > end) {
+      end = cursor.offsetStart;
       cursor.backwardSexp();
       ranges.push([cursor.offsetStart, end]);
       cursor.forwardSexp();

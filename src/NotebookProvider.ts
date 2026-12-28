@@ -64,8 +64,10 @@ function parseClojure(content: string): vscode.NotebookCellData[] {
     const endForm = cursor.doc.getTokenCursor(end - endAdjustment);
     const afterForm = cursor.doc.getTokenCursor(end);
 
-    if (utilities.isCommentFormHead(endForm.getFunctionName())) {
-      const commentRange = afterForm.rangeForCurrentForm(0);
+    const commentRange =
+      utilities.isCommentFormHead(endForm.getFunctionName()) && afterForm.rangeForCurrentForm(0);
+
+    if (commentRange) {
       const commentStartCursor = cursor.doc.getTokenCursor(commentRange[0]);
       const commentCells = [];
       let previouseEnd = start;
@@ -101,7 +103,10 @@ function parseClojure(content: string): vscode.NotebookCellData[] {
         _.last(commentCells).metadata.trailing = content.substring(previouseEnd, end);
       }
 
-      return commentCells;
+      // In unbalanced code, the forms can overlap or be outside the range
+      if (writeCellsToClojure(commentCells) === content.substring(start, end)) {
+        return commentCells;
+      }
     }
 
     return {

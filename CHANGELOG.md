@@ -18,6 +18,8 @@ Changes to Calva.
 - Fix: Structurally editing a list with a reader tag, like `#foo [a]`, can lose the tag or give it to another form
 - Fix: Slurp Sexp Backward in an empty list can delete a bracket or a comment
 - Fix: Slurp and Barf Sexp Backward in an ignored list, like `#_(a)`, make the `#_` ignore another form
+- Fix: Opening a file with unbalanced brackets as a notebook sometimes never finishes
+- Fix: Saving a notebook with unbalanced brackets in a rich comment can duplicate code
 
 ## [2.0.614] - 2026-12-08
 
