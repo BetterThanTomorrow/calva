@@ -15,6 +15,7 @@ Changes to Calva.
 - Fix: [Weird behavior when clicking and folding long outputs in the REPL output view](https://github.com/BetterThanTomorrow/calva/issues/3349)
 - Fix: Structural editor sometimes wrongly navigates metadata and can delete code
 - Fix: Dragging pairs and signature help go wrong after an ignored form, like `#_foo`, in the same list
+- Fix: Structurally editing a list with a reader tag, like `#foo [a]`, can lose the tag or give it to another form
 
 ## [2.0.614] - 2026-12-08
 
