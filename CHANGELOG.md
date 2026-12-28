@@ -13,13 +13,8 @@ Changes to Calva.
 - Fix: [The Output View loses its output when it is moved to another window](https://github.com/BetterThanTomorrow/calva/issues/3343)
 - Fix: [`cmd+k cmd+m` with the focus in an Output view also minimizes the window](https://github.com/BetterThanTomorrow/calva/issues/3341)
 - Fix: [Weird behavior when clicking and folding long outputs in the REPL output view](https://github.com/BetterThanTomorrow/calva/issues/3349)
-- Fix: Structural editor sometimes wrongly navigates metadata and can delete code
-- Fix: Dragging pairs and signature help go wrong after an ignored form, like `#_foo`, in the same list
-- Fix: Structurally editing a list with a reader tag, like `#foo [a]`, can lose the tag or give it to another form
-- Fix: Slurp Sexp Backward in an empty list can delete a bracket or a comment
-- Fix: Slurp and Barf Sexp Backward in an ignored list, like `#_(a)`, make the `#_` ignore another form
-- Fix: Opening a file with unbalanced brackets as a notebook sometimes never finishes
-- Fix: Saving a notebook with unbalanced brackets in a rich comment can duplicate code
+- Fix: Structural editor sometimes wrongly navigates metadata, tags and ignores, and can delete code
+- Fix: Potential hangs and code duplication opening and saving notebooks
 
 ## [2.0.614] - 2026-12-08
 
