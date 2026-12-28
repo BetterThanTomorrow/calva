@@ -266,7 +266,7 @@ function _forwardSexpRange(
     // Normalize our position by scooting to the beginning of the closest sexp
     cursor.forwardWhitespace();
 
-    if (cursor.forwardSexp(true, true)) {
+    if (cursor.forwardForm()) {
       if (goPastWhitespace) {
         cursor.forwardWhitespace();
       }
@@ -305,7 +305,7 @@ function _backwardSexpRange(
     }
     cursor.backwardWhitespace();
 
-    if (cursor.backwardSexp(true, true)) {
+    if (cursor.backwardForm()) {
       if (goPastWhitespace) {
         cursor.backwardWhitespace();
       }
@@ -316,8 +316,8 @@ function _backwardSexpRange(
   if (goUpSexp == GoUpSexpOption.Required || goUpSexp == GoUpSexpOption.WhenAtLimit) {
     cursor.backwardList();
     if (cursor.backwardUpList()) {
-      cursor.forwardSexp(true, true);
-      cursor.backwardSexp(true, true);
+      cursor.forwardForm();
+      cursor.backwardForm();
       if (goPastWhitespace) {
         cursor.backwardWhitespace();
       }
@@ -972,7 +972,7 @@ function forwardSlurpSexpEdits(doc: EditableDocument, start: number): ModelEdit<
     const isFormEmpty = wsInsideCursor.getPrevToken().type === 'open';
     cursor.upList();
     const wsOutSideCursor = cursor.clone();
-    if (cursor.forwardSexp(true, true)) {
+    if (cursor.forwardForm()) {
       wsOutSideCursor.forwardWhitespace(false);
       const wsEndOffset = wsOutSideCursor.offsetStart;
       const newCloseOffset = cursor.offsetStart;
@@ -1018,7 +1018,7 @@ function backwardSlurpSexpEdits(doc: EditableDocument, start: number): ModelEdit
 
   // Navigate to previous sexp
   cursor.previous();
-  cursor.backwardSexp(true, true);
+  cursor.backwardForm();
 
   // Check if there's an ignore marker (#_) before the sexp we just found
   // This ensures that slurping includes the ignore marker as part of the slurped form
@@ -1040,7 +1040,7 @@ function backwardSlurpSexpEdits(doc: EditableDocument, start: number): ModelEdit
 
     // Find end of previous sexp
     const sexpEndCursor = cursor.clone();
-    sexpEndCursor.forwardSexp(true, true);
+    sexpEndCursor.forwardForm();
     const prevSexpEnd = sexpEndCursor.offsetStart;
 
     const closeOffset = insideCursor.offsetStart;
@@ -1069,7 +1069,7 @@ function forwardBarfSexpEdits(doc: EditableDocument, start: number): ModelEdit<'
   const cOldClose = cursor.clone();
   if (cursor.getToken().type == 'close') {
     const close = cursor.getToken().raw;
-    cursor.backwardSexp(true, true);
+    cursor.backwardForm();
     cursor.backwardWhitespace();
     const cBarfStart = cursor.clone();
     const barfedText = doc.model.getText(cBarfStart.offsetStart, cOldClose.offsetStart);
@@ -1108,7 +1108,7 @@ function backwardBarfSexpEdits(doc: EditableDocument, start: number): ModelEdit<
     const open = cursor.getToken().raw;
     cursor.next();
     const insideStartOfList = cursor.clone();
-    cursor.forwardSexp(true, true);
+    cursor.forwardForm();
     cursor.forwardWhitespace(false);
     const cBarfEnd = cursor.clone();
     const barfedText = doc.model.getText(cBarfStart.offsetStart, cBarfEnd.offsetStart);

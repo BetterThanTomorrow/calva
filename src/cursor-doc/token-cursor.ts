@@ -402,6 +402,22 @@ export class LispTokenCursor extends TokenCursor {
   }
 
   /**
+   * Moves this cursor forward past the next form, including the form's metadata and reader tags.
+   * @returns true if the cursor was moved, false otherwise.
+   */
+  forwardForm(): boolean {
+    return this.forwardSexp(true, true);
+  }
+
+  /**
+   * Moves this cursor back to where the previous form begins, before any metadata and reader tags.
+   * @returns true if the cursor was moved, false otherwise.
+   */
+  backwardForm(): boolean {
+    return this.backwardSexp(true, true);
+  }
+
+  /**
    * Moves this cursor past the previous non-ws token, if it is a `reader` token.
    * Otherwise, this cursor is left unaffected.
    */
@@ -725,7 +741,7 @@ export class LispTokenCursor extends TokenCursor {
         cursor.forwardWhitespace();
         const formStart = cursor.offsetStart;
         const tokenTypeAtFormStart = cursor.getToken().type;
-        if (cursor.forwardSexp(true, true)) {
+        if (cursor.forwardForm()) {
           afterCurrentFormOffset = cursor.offsetStart;
           // When cursor is directly at a #_ ignore marker, return early with the
           // correct range. The normal backwardSexp from afterCurrentFormOffset
@@ -808,7 +824,7 @@ export class LispTokenCursor extends TokenCursor {
     }
 
     const currentFormCursor = this.doc.getTokenCursor(afterCurrentFormOffset);
-    currentFormCursor.backwardSexp(true, true);
+    currentFormCursor.backwardForm();
     return [currentFormCursor.offsetStart, afterCurrentFormOffset];
   }
 
@@ -845,7 +861,7 @@ export class LispTokenCursor extends TokenCursor {
       } else {
         const end = cursor.offsetStart;
         const sc = cursor.clone();
-        sc.backwardSexp(true, true);
+        sc.backwardForm();
         lastCandidateRange = [sc.offsetStart, end];
       }
     }
