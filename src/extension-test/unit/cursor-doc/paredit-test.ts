@@ -2984,6 +2984,280 @@ describe('paredit', () => {
           });
         });
 
+        const expectNoDrag = async (code: string) => {
+          await expectDragForward(code, code);
+          await expectDragBackward(code, code);
+        };
+
+        const expectDragBothWays = async (before: string, after: string) => {
+          await expectDragForward(before, after);
+          await expectDragBackward(after, before);
+        };
+
+        describe('forms on the same line', () => {
+          it('leaves the comment of a call when dragging its arguments', async () => {
+            await expectDragBothWays('(+ 1| 2) ; => 3', '(+ 2 1|) ; => 3');
+          });
+
+          it('leaves the comment at the end of the line', async () => {
+            await expectDragBothWays('[:a| :b ; b•:c]', '[:b :a| ; b•:c]');
+          });
+
+          it('leaves the comments above and below the line', async () => {
+            await expectDragBothWays(
+              `
+              [;; above
+               :a| :b
+               ;=> b
+               :c]
+              `,
+              `
+              [;; above
+               :b :a|
+               ;=> b
+               :c]
+              `
+            );
+          });
+
+          it('does nothing from a comment that would stay', async () => {
+            await expectDragBackward('[:a :b ; b|•:c]', '[:a :b ; b|•:c]');
+          });
+        });
+
+        describe('result comments', () => {
+          const resultComments = [
+            ';=> 3',
+            ';;=> 3',
+            ';;;=> 3',
+            '; => 3',
+            ';; => 3',
+            ';=>> 3',
+            ';; -> 3',
+            '; ⇒ 3',
+            ';; → 3',
+          ];
+          resultComments.forEach((result) => {
+            it(`moves ${result} with the form it is beside`, async () => {
+              await expectDragBothWays(
+                `(comment•  (+ 1 2)| ${result}•  :b•  )`,
+                `(comment•  :b•  (+ 1 2)| ${result}•  )`
+              );
+            });
+
+            it(`moves ${result} with the form it is below`, async () => {
+              await expectDragBothWays(
+                `(comment•  (+ 1 2)|•  ${result}•  :b•  )`,
+                `(comment•  :b•  (+ 1 2)|•  ${result}•  )`
+              );
+            });
+          });
+
+          it('moves a comment beside the form and a result below it', async () => {
+            await expectDragBothWays(
+              '(+ 1 2)| ; note•;; => 3•(foo)•',
+              '(foo)•(+ 1 2)| ; note•;; => 3•'
+            );
+          });
+
+          it('moves a result of several lines, and several results', async () => {
+            await expectDragBothWays(
+              '(a)|•;; => {:a 1•;;     :b 2}•;; => 3•(b)•',
+              '(b)•(a)|•;; => {:a 1•;;     :b 2}•;; => 3•'
+            );
+          });
+
+          it('splits a result from the comment of the form below', async () => {
+            await expectDragBothWays(
+              '(comment•  :a|•  ;=> a•  ;; about b•  :b•  )',
+              '(comment•  ;; about b•  :b•  :a|•  ;=> a•  )'
+            );
+          });
+
+          it('keeps the result inside the list, and beside its form', async () => {
+            await expectDragForward(
+              '(comment•  (+ 1 2)| ; => 3•  :rcf)',
+              '(comment•  :rcf•  (+ 1 2)| ; => 3•  )'
+            );
+          });
+
+          it('leaves the result after the closing brackets', async () => {
+            await expectDragBothWays(
+              '(-> 1•    inc|•    dec) ; => 1',
+              '(-> 1•    dec•    inc|) ; => 1'
+            );
+            await expectDragBackward('(+ 1 ; one•   2|) ; => 3', '(+ 2|•   1 ; one•   ) ; => 3');
+          });
+
+          it('drags the form that has the result after its closing bracket', async () => {
+            await expectDragForward('(+ 1•   2) ; =>| 3•(foo)', '(foo)•(+ 1•   2) ; =>| 3');
+          });
+        });
+
+        describe('comments after an opening bracket', () => {
+          it('moves the comment with the first form', async () => {
+            await expectDragBothWays(
+              `
+              (let [;; the a
+                    a| 1
+                    ;; the b
+                    b 2]
+                a)
+              `,
+              `
+              (let [;; the b
+                    b 2
+                    ;; the a
+                    a| 1]
+                a)
+              `
+            );
+          });
+
+          it('drags the first form from the comment', async () => {
+            await expectDragBothWays('[;; |a•  :a•  :b]', '[:b•  ;; |a•  :a]');
+          });
+        });
+
+        describe('code on the line where a comment lands', () => {
+          it('adds a line break when a form follows', async () => {
+            await expectDragBackward('[:a ; a•  :b| :c]', '[:b|•  :a ; a•  :c]');
+          });
+
+          it('adds a line break when a closing bracket and a form follow', async () => {
+            await expectDragBackward('[[:a ; a•  :b|] :c]', '[[:b|•  :a ; a•  ] :c]');
+          });
+
+          it('adds a line break when a form is before a comment line', async () => {
+            await expectDragBackward(
+              '(-> x (r1)•    ;; lead•    (r2)|)',
+              '(-> x•    ;; lead•    (r2)|•    (r1))'
+            );
+          });
+        });
+
+        describe('comments that continue on the next line', () => {
+          const alone = '(foo)| ; long•      ; comment•(bar)';
+          const swapped = '(bar)•(foo)| ; long•      ; comment';
+
+          it('moves the lines that align with the comment', async () => {
+            await expectDragBothWays(alone, swapped);
+          });
+
+          it('drags the form from the second line', async () => {
+            await expectDragBothWays(
+              '(foo) ; long•      ; com|ment•(bar)',
+              '(bar)•(foo) ; long•      ; com|ment'
+            );
+          });
+
+          it('moves the lines when the comment is after closing brackets', async () => {
+            await expectDragBackward(
+              '(-> x•    (a)•    (b)|) ; long•         ; comment•(c)',
+              '(-> x•    (b)| ; long•         ; comment•    (a))•(c)'
+            );
+          });
+        });
+
+        describe('comment lines below a form', () => {
+          it('stay when they would end up directly above another form', async () => {
+            await expectDragBothWays(
+              '(comment•  (a)•  (c)|•  (b)•  ;; (d)••  (e))',
+              '(comment•  (a)•  (b)•  (c)|•  ;; (d)••  (e))'
+            );
+          });
+
+          it('stay at the end of the document', async () => {
+            await expectDragBothWays('(a)|•(b)•;; end', '(b)•(a)|•;; end');
+          });
+
+          it('stay at the end of the list', async () => {
+            await expectDragBothWays(
+              '(comment•  :a|•  :b•  ;; end•  )',
+              '(comment•  :b•  :a|•  ;; end•  )'
+            );
+          });
+        });
+
+        describe('cursor in a comment that belongs to no form', () => {
+          it('does nothing from a comment below the start of a call', async () => {
+            await expectNoDrag('(comment•  ;; sec|tion••  (a)•  (b))');
+            await expectNoDrag('(defn foo [x]•  ;; sec|tion••  (a)•  (b))');
+          });
+
+          it('does nothing from a comment beside the function of a call', async () => {
+            await expectNoDrag('(do ; no|te•  (a)•  (b))');
+          });
+
+          it('does nothing when there is no form', async () => {
+            await expectNoDrag('; no|te');
+            await expectNoDrag('(; no|te•)');
+          });
+        });
+
+        describe('cursor in the comment of a pair', () => {
+          it('drags the pair from the comment beside it', async () => {
+            await expectDragForward(
+              '(let [a 1 ; on|e•      b 2]•  a)',
+              '(let [b 2•      a 1] ; on|e•  a)'
+            );
+          });
+
+          it('drags the pair from the comment above it', async () => {
+            await expectDragBothWays(
+              '{:a 1• ;; the| b• :b 2• :c 3}',
+              '{:a 1• :c 3• ;; the| b• :b 2}'
+            );
+          });
+        });
+
+        describe('semicolons that are not comments', () => {
+          it('drags past a string with a semicolon first on a line', async () => {
+            await expectDragBothWays('(f•  :a|•  "x•  ; y"•  :b)', '(f•  "x•  ; y"•  :a|•  :b)');
+          });
+
+          it('drags the string that a comment is after', async () => {
+            await expectDragBothWays(
+              '["doc•  more" ; no|te•  :b•  ]',
+              '[:b•  "doc•  more" ; no|te•  ]'
+            );
+          });
+        });
+
+        describe('commas', () => {
+          it('stay in their places, and out of the comments', async () => {
+            await expectDragBothWays('{:a 1|, ; one• :b 2,• :c 3}', '{:b 2,• :a 1|, ; one• :c 3}');
+            await expectDragBothWays('{:a 1|,• :b 2 ; two• :c 3}', '{:b 2, ; two• :a 1|• :c 3}');
+          });
+
+          it('stay before the closing bracket', async () => {
+            await expectDragBothWays('{:a 1|, ; one• :b 2}', '{:b 2,• :a 1|} ; one');
+          });
+
+          it('stay with a result below the form', async () => {
+            await expectDragBothWays('[:a|,• ;=> a• :b• :c]', '[:b,• :a|• ;=> a• :c]');
+          });
+        });
+
+        it('moves the comment beside the function of a call when a form is dragged past it', async () => {
+          await expectDragBackward('(do ; note•  (a)| ; a•  (b))', '((a)| ; a•  do ; note•  (b))');
+        });
+
+        it('keeps the line endings of the document', async () => {
+          const doc = new model.StringDocument('[:a ; a\r\n :b]\r\n[:c ; c\r\n :d :e]\r\n');
+          doc.selections = [new model.ModelEditSelection(1)];
+          await paredit.dragSexprForward(doc);
+          doc.selections = [new model.ModelEditSelection(19)];
+          await paredit.dragSexprForward(doc);
+          expectLib
+            .expect(doc.model.getText(0, Number.MAX_SAFE_INTEGER))
+            .toEqual('[:b\r\n :a] ; a\r\n[:d\r\n :c ; c\r\n :e]\r\n');
+        });
+
+        it('does nothing when the form and its sibling overlap', async () => {
+          await expectDragForward('|#_(a)', '|#_(a)');
+        });
+
         describe('dragging forward and then backward', () => {
           const expectRestored = async (first: 'forward' | 'backward', code: string) => {
             const doc = textNotation.docFromTextNotation(dedent(code));
@@ -3110,9 +3384,9 @@ describe('paredit', () => {
                |:b] ; b same line
               `,
               `
-              [ ; b line before
+              [; b line before
                |:b ; b same line
-              :a] ; a same line
+               :a] ; a same line
               `
             );
           });
@@ -3125,9 +3399,9 @@ describe('paredit', () => {
                :b] ; b same line
               `,
               `
-              [ ; b line before
+              [; b line before
                :b ; b same line
-              |:a] ; a same line
+               |:a] ; a same line
               `
             );
           });
@@ -3193,8 +3467,9 @@ describe('paredit', () => {
               `,
               `
               [|:b
-                :a]
+                :a
                 ;=> a
+                ]
               `
             );
           });
@@ -3208,8 +3483,9 @@ describe('paredit', () => {
               `,
               `
               [:b
-                |:a]
+                |:a
                 ;=> a
+                ]
               `
             );
           });

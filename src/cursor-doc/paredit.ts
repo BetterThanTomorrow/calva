@@ -7,6 +7,8 @@ import _ = require('lodash');
 import * as vscode from 'vscode';
 import * as pareditConfig from './paredit-config';
 import type * as lexer from './lexer';
+import { ownerOfCommentAt } from './attached-comments';
+import { swapForms } from './swap-forms';
 
 type FormatterConfig = formatterConfig.FormatterConfig;
 type EditableDocument = model.EditableDocument;
@@ -2364,258 +2366,55 @@ export function currentSexpsRange(
   return currentSingleRange;
 }
 
-type LineInfo = {
-  start: number;
-  end: number;
-  content: string;
-  trimmed: string;
-};
-
-function lineInfoAt(text: string, offset: number): LineInfo {
-  const start = text.lastIndexOf('\n', Math.max(0, offset - 1)) + 1;
-  const nl = text.indexOf('\n', offset);
-  const end = nl === -1 ? text.length : nl;
-  const content = text.substring(start, end);
-  return { start, end, content, trimmed: content.trimStart() };
-}
-
-const prevLine = (text: string, lineStart: number) =>
-  lineStart > 0 ? lineInfoAt(text, lineStart - 1) : null;
-
-const nextLine = (text: string, lineEnd: number) =>
-  lineEnd < text.length ? lineInfoAt(text, lineEnd + 1) : null;
-
-const isCommentLine = (line: LineInfo) => line.trimmed.startsWith(';');
-const isBlankLine = (line: LineInfo) => line.trimmed === '';
-const isResultCommentStartLine = (line: LineInfo) => /^;{1,2}=>/.test(line.trimmed);
-
-function isResultCommentBlock(lines: LineInfo[]): boolean {
-  if (!lines.length || !isResultCommentStartLine(lines[0])) {
-    return false;
-  }
-
-  const semicolonPrefix = lines[0].trimmed.startsWith(';;=>') ? ';;' : ';';
-  return lines.slice(1).every((line) => line.trimmed.startsWith(`${semicolonPrefix}   `));
-}
-
-function trailingResultCommentBlockEnd(text: string, fromLineEnd: number): number | null {
-  const first = nextLine(text, fromLineEnd);
-  if (!first || !isResultCommentStartLine(first)) {
-    return null;
-  }
-
-  const semicolonPrefix = first.trimmed.startsWith(';;=>') ? ';;' : ';';
-  let end = first.end;
-  let line = nextLine(text, first.end);
-  while (line && isCommentLine(line) && line.trimmed.startsWith(`${semicolonPrefix}   `)) {
-    end = line.end;
-    line = nextLine(text, line.end);
-  }
-  return end;
-}
-
-function extendRangeToLineIndent(text: string, [start, end]: [number, number]): [number, number] {
-  const startLine = lineInfoAt(text, start);
-  return text.substring(startLine.start, start).trim() === ''
-    ? [startLine.start, end]
-    : [start, end];
-}
-
-type StructuralTrailing = {
-  parensStart: number;
-  parensEnd: number;
-  end: number;
-};
-
 /**
- * Finds the closing delimiters (`)`, `]`, `}`) that follow the form ending at
- * `formEnd` on its line, when a drag has to move them. It moves them when a
- * comment follows them, because that comment belongs to the form, or when
- * `partnerEndsInComment` is true, because the form swapped into last place ends
- * with a line comment that would comment them out. The delimiters go after
- * whichever form ends up last in the list.
+ * Drags the form at `offset`, or the form that owns the comment there, past its sibling, together
+ * with their comments. Does nothing when the comment at `offset` wouldn't move with the form.
  */
-function findStructuralTrailing(
-  text: string,
-  formEnd: number,
-  partnerEndsInComment: boolean
-): StructuralTrailing | null {
-  const endLine = lineInfoAt(text, formEnd);
-  const after = text.substring(formEnd, endLine.end);
-  const match = after.match(/^(\s*)([)\]}]+)\s*(;.*)?$/);
-  if (!match) {
-    return null;
-  }
-  const [, wsBefore, delimiters, comment] = match;
-  if (!comment && !partnerEndsInComment) {
-    return null;
-  }
-  const parensStart = formEnd + wsBefore.length;
-  const parensEnd = parensStart + delimiters.length;
-  return { parensStart, parensEnd, end: comment ? endLine.end : parensEnd };
-}
-
-function normalizeSwapRangesForLeadingComments(
-  text: string,
-  leftRange: [number, number],
-  rightRange: [number, number]
-): [[number, number], [number, number]] {
-  const leftStartsWithComment = isCommentLine(lineInfoAt(text, leftRange[0]));
-  const rightStartsWithComment = isCommentLine(lineInfoAt(text, rightRange[0]));
-
-  return [
-    rightStartsWithComment ? extendRangeToLineIndent(text, leftRange) : leftRange,
-    leftStartsWithComment ? extendRangeToLineIndent(text, rightRange) : rightRange,
-  ];
-}
-
-/**
- * Extends a form's range over the comments that belong to it:
- * - Above: the comment lines directly above the form, unless they are a `;=>`
- *   result comment, which belongs to the form above. Only when whitespace
- *   alone precedes the form on its line.
- * - Same line: a comment after the form.
- * - Below: a `;=>` result comment, and comment lines followed by a blank line
- *   or the end of the document.
- */
-function extendRangeOverAttachedComments(
+function dragSexpr(
   doc: EditableDocument,
-  [start, end]: [number, number]
-): [number, number] {
-  const text = doc.model.getText(0, Number.MAX_SAFE_INTEGER);
-
-  let lo = start;
-  const startLine = lineInfoAt(text, start);
-  if (text.substring(startLine.start, start).trim() === '') {
-    const leadingCommentLines: LineInfo[] = [];
-    for (let line = prevLine(text, startLine.start); line && isCommentLine(line); ) {
-      leadingCommentLines.unshift(line);
-      line = prevLine(text, line.start);
-    }
-    if (leadingCommentLines.length && !isResultCommentBlock(leadingCommentLines)) {
-      lo = leadingCommentLines[0].start;
-    }
-  }
-
-  let hi = end;
-  const endLine = lineInfoAt(text, end);
-  if (/^\s*;/.test(text.substring(end, endLine.end))) {
-    hi = endLine.end;
-  }
-
-  const resultCommentsEnd = trailingResultCommentBlockEnd(text, endLine.end);
-  if (resultCommentsEnd !== null) {
-    hi = resultCommentsEnd;
-  }
-
-  const trailingEnds: number[] = [];
-  let below = nextLine(text, endLine.end);
-  while (below && isCommentLine(below)) {
-    trailingEnds.push(below.end);
-    below = nextLine(text, below.end);
-  }
-  if (trailingEnds.length && (!below || isBlankLine(below))) {
-    hi = trailingEnds[trailingEnds.length - 1];
-  }
-
-  return [lo, hi];
-}
-
-/**
- * When `offset` is inside a comment at the end of a line that has code
- * (`(form)  ; trail|ing`), returns the range of the form that starts that line.
- * Returns `null` otherwise.
- */
-function formOnTrailingCommentLineAt(
-  doc: EditableDocument,
-  offset: number
-): [number, number] | null {
-  const text = doc.model.getText(0, Number.MAX_SAFE_INTEGER);
-  const here = lineInfoAt(text, offset);
-  if (isCommentLine(here)) {
-    return null;
-  }
-  const beforeCursor = here.content.substring(0, offset - here.start);
-  if (beforeCursor.lastIndexOf(';') < 0) {
-    return null;
-  }
-  const indentLen = here.content.length - here.trimmed.length;
-  const formStart = here.start + indentLen;
-  return doc.getTokenCursor(formStart).rangeForCurrentForm(formStart);
-}
-
-/**
- * When `offset` is on a comment line, returns the range of the form that owns
- * the comment. A `;=>` result comment belongs to the form above. Any other
- * comment belongs to the form below it, or, when a blank line or the end of
- * the document follows, to the form above. Returns `null` when the line is not
- * a comment, or when no form owns it.
- */
-function formAttachedToCommentAt(doc: EditableDocument, offset: number): [number, number] | null {
-  const text = doc.model.getText(0, Number.MAX_SAFE_INTEGER);
-  const here = lineInfoAt(text, offset);
-  if (!isCommentLine(here)) {
-    return null;
-  }
-
-  if (isResultCommentStartLine(here)) {
-    let above = prevLine(text, here.start);
-    while (above && isCommentLine(above)) {
-      above = prevLine(text, above.start);
-    }
-    if (above && !isBlankLine(above)) {
-      const formEnd = above.start + above.content.trimEnd().length;
-      const cursor = doc.getTokenCursor(formEnd);
-      cursor.backwardSexp();
-      return cursor.rangeForCurrentForm(cursor.offsetStart);
-    }
-    return null;
-  }
-
-  let below = nextLine(text, here.end);
-  while (below && isCommentLine(below)) {
-    below = nextLine(text, below.end);
-  }
-  if (below && !isBlankLine(below)) {
-    const formStart = below.start + (below.content.length - below.trimmed.length);
-    return doc.getTokenCursor(formStart).rangeForCurrentForm(formStart);
-  }
-
-  let above = prevLine(text, here.start);
-  while (above && isCommentLine(above)) {
-    above = prevLine(text, above.start);
-  }
-  if (above && !isBlankLine(above)) {
-    const formEnd = above.start + above.content.trimEnd().length;
-    const cursor = doc.getTokenCursor(formEnd);
-    cursor.backwardSexp();
-    return cursor.rangeForCurrentForm(cursor.offsetStart);
-  }
-
-  return null;
-}
-
-/**
- * Returns the range to drag from `offset`: the form that owns the comment under
- * the cursor, else the form on the line with the trailing comment under the
- * cursor, else the current form(s). Returns `null` when the cursor is in a
- * comment that no form owns, so a drag never moves unrelated forms.
- */
-function dragBaseRange(
-  doc: EditableDocument,
-  cursor: LispTokenCursor,
-  text: string,
+  direction: 'backward' | 'forward',
   offset: number,
+  config?: PareditConfig
+) {
+  const owner = ownerOfCommentAt(doc, offset);
+  if (owner === null) {
+    return;
+  }
+  const formOffset = owner ?? offset;
+  const cursor = doc.getTokenCursor(formOffset);
+  const usePairs = isInPairsList(cursor, config);
+  const currentRange = currentSexpsRange(doc, cursor, formOffset, usePairs, config);
+  if (!currentRange) {
+    return;
+  }
+  const siblingRange = siblingSexpsRange(doc, direction, currentRange, usePairs, config);
+  if (!siblingRange) {
+    return;
+  }
+  const { edits, formStart, position } = swapForms(doc, currentRange, siblingRange, offset);
+  if (owner !== undefined && position === undefined) {
+    return;
+  }
+  return doc.model.edit(edits, {
+    selections: [new ModelEditSelection(position ?? formStart + offset - currentRange[0])],
+  });
+}
+
+function siblingSexpsRange(
+  doc: EditableDocument,
+  direction: 'backward' | 'forward',
+  [start, end]: [number, number],
   usePairs: boolean,
   config?: PareditConfig
-): [number, number] | null {
-  return (
-    formAttachedToCommentAt(doc, offset) ??
-    formOnTrailingCommentLineAt(doc, offset) ??
-    (isCommentLine(lineInfoAt(text, offset))
-      ? null
-      : currentSexpsRange(doc, cursor, offset, usePairs, config))
-  );
+): [number, number] | undefined {
+  const cursor = doc.getTokenCursor(direction === 'backward' ? start : end);
+  if (direction === 'backward') {
+    cursor.backwardSexp();
+  } else {
+    cursor.forwardSexp();
+  }
+  const range = currentSexpsRange(doc, cursor, cursor.offsetStart, usePairs, config);
+  return range[1] <= start || end <= range[0] ? range : undefined;
 }
 
 export async function dragSexprBackward(
@@ -2624,71 +2423,7 @@ export async function dragSexprBackward(
   right = doc.selections[0].active,
   config?: PareditConfig
 ) {
-  const cursor = doc.getTokenCursor(right);
-  const usePairs = isInPairsList(cursor, config);
-  const text = doc.model.getText(0, Number.MAX_SAFE_INTEGER);
-  const baseRange = dragBaseRange(doc, cursor, text, right, usePairs, config);
-  if (!baseRange) {
-    return;
-  }
-  const initialCurrentRange = extendRangeOverAttachedComments(doc, baseRange);
-  const backCursor = doc.getTokenCursor(baseRange[0]);
-  backCursor.backwardSexp();
-  const backBase = currentSexpsRange(doc, backCursor, backCursor.offsetStart, usePairs, config);
-  if (backBase[0] !== baseRange[0]) {
-    const backRange = extendRangeOverAttachedComments(doc, backBase);
-
-    // Closing delimiters after the form stay with whichever form ends up last.
-    // A comment after them belongs to the form and moves with it.
-    const structural = findStructuralTrailing(text, baseRange[1], backRange[1] > backBase[1]);
-    const currentRange: [number, number] = structural
-      ? [initialCurrentRange[0], structural.end]
-      : initialCurrentRange;
-
-    const [normalizedCurrentRange, normalizedBackRange] = normalizeSwapRangesForLeadingComments(
-      text,
-      currentRange,
-      backRange
-    );
-    const backText = doc.model.getText(normalizedBackRange[0], normalizedBackRange[1]);
-    const currentText = doc.model.getText(normalizedCurrentRange[0], normalizedCurrentRange[1]);
-
-    let leftText = backText;
-    let newCurrentText = currentText;
-    const cursorOffsetInCurrent = right - normalizedCurrentRange[0];
-    let cursorOffsetInNewCurrent = cursorOffsetInCurrent;
-    if (structural) {
-      const parens = text.substring(structural.parensStart, structural.parensEnd);
-      const stripFrom = structural.parensStart - normalizedCurrentRange[0];
-      const stripTo = structural.parensEnd - normalizedCurrentRange[0];
-      newCurrentText = currentText.substring(0, stripFrom) + currentText.substring(stripTo);
-      const insertAt = backBase[1] - normalizedBackRange[0];
-      leftText = backText.substring(0, insertAt) + parens + backText.substring(insertAt);
-      if (cursorOffsetInCurrent >= stripTo) {
-        cursorOffsetInNewCurrent -= parens.length;
-      } else if (cursorOffsetInCurrent > stripFrom) {
-        cursorOffsetInNewCurrent = stripFrom;
-      }
-    }
-
-    return doc.model.edit(
-      [
-        new ModelEdit('changeRange', [
-          normalizedCurrentRange[0],
-          normalizedCurrentRange[1],
-          leftText,
-        ]),
-        new ModelEdit('changeRange', [
-          normalizedBackRange[0],
-          normalizedBackRange[1],
-          newCurrentText,
-        ]),
-      ],
-      {
-        selections: [new ModelEditSelection(normalizedBackRange[0] + cursorOffsetInNewCurrent)],
-      }
-    );
-  }
+  return dragSexpr(doc, 'backward', right, config);
 }
 
 export async function dragSexprForward(
@@ -2697,89 +2432,7 @@ export async function dragSexprForward(
   right = doc.selections[0].active,
   config?: PareditConfig
 ) {
-  const cursor = doc.getTokenCursor(right);
-  const usePairs = isInPairsList(cursor, config);
-  const text = doc.model.getText(0, Number.MAX_SAFE_INTEGER);
-  const baseRange = dragBaseRange(doc, cursor, text, right, usePairs, config);
-  if (!baseRange) {
-    return;
-  }
-  const currentRange = extendRangeOverAttachedComments(doc, baseRange);
-  const forwardCursor = doc.getTokenCursor(baseRange[1]);
-  forwardCursor.forwardWhitespace();
-  let forwardBase = currentSexpsRange(
-    doc,
-    forwardCursor,
-    forwardCursor.offsetStart,
-    usePairs,
-    config
-  );
-  if (forwardBase[0] === baseRange[0]) {
-    forwardCursor.forwardSexp();
-    forwardCursor.forwardWhitespace();
-    forwardBase = currentSexpsRange(
-      doc,
-      forwardCursor,
-      forwardCursor.offsetStart,
-      usePairs,
-      config
-    );
-  }
-  if (forwardBase[0] !== baseRange[0]) {
-    const initialForwardRange = extendRangeOverAttachedComments(doc, forwardBase);
-
-    // Closing delimiters after the next form stay with whichever form ends up
-    // last. A comment after them belongs to the next form and moves with it.
-    const structural = findStructuralTrailing(text, forwardBase[1], currentRange[1] > baseRange[1]);
-    const forwardRange: [number, number] = structural
-      ? [initialForwardRange[0], structural.end]
-      : initialForwardRange;
-
-    const [normalizedCurrentRange, normalizedForwardRange] = normalizeSwapRangesForLeadingComments(
-      text,
-      currentRange,
-      forwardRange
-    );
-    const currentText = doc.model.getText(normalizedCurrentRange[0], normalizedCurrentRange[1]);
-    const forwardText = doc.model.getText(normalizedForwardRange[0], normalizedForwardRange[1]);
-
-    let leftText = currentText;
-    let newForwardText = forwardText;
-    const cursorOffsetInCurrent = right - normalizedCurrentRange[0];
-    let cursorOffsetInLeft = cursorOffsetInCurrent;
-    if (structural) {
-      const parens = text.substring(structural.parensStart, structural.parensEnd);
-      const stripFrom = structural.parensStart - normalizedForwardRange[0];
-      const stripTo = structural.parensEnd - normalizedForwardRange[0];
-      newForwardText = forwardText.substring(0, stripFrom) + forwardText.substring(stripTo);
-      const insertAt = baseRange[1] - normalizedCurrentRange[0];
-      leftText = currentText.substring(0, insertAt) + parens + currentText.substring(insertAt);
-      if (cursorOffsetInCurrent > insertAt) {
-        cursorOffsetInLeft += parens.length;
-      }
-    }
-
-    const newCursorPos =
-      normalizedForwardRange[0] + (newForwardText.length - currentText.length) + cursorOffsetInLeft;
-
-    return doc.model.edit(
-      [
-        new ModelEdit('changeRange', [
-          normalizedForwardRange[0],
-          normalizedForwardRange[1],
-          leftText,
-        ]),
-        new ModelEdit('changeRange', [
-          normalizedCurrentRange[0],
-          normalizedCurrentRange[1],
-          newForwardText,
-        ]),
-      ],
-      {
-        selections: [new ModelEditSelection(newCursorPos)],
-      }
-    );
-  }
+  return dragSexpr(doc, 'forward', right, config);
 }
 
 export type WhitespaceInfo = {
