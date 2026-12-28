@@ -1,8 +1,9 @@
 (ns calva.repl.input.config
-  "Reads what the REPL Inputs depend on from VS Code: the settings, the keys VS Code resolved for Calva's
+  "Reads what the REPL Inputs depend on from VS Code: the settings, the keys VS Code resolved for the
    keybindings, the history, and the code of the latest evaluations."
   (:require
    [calva.repl.input.brackets :as brackets]
+   [calva.repl.input.chord-starts :as chord-starts]
    [calva.repl.input.command-keys :as command-keys]
    [calva.repl.input.completion :as completion]
    [calva.util :as util]
@@ -53,11 +54,14 @@
     "linux"))
 
 (defn- read-resolved-keybindings+
+  "Returns a promise of VS Code's default keybindings, those of the extensions too, with their keys resolved
+   for the current keyboard layout, or of nil when they can't be read."
   []
   (let [^js vscode @util/vscode]
     (-> (.. vscode -workspace (openTextDocument (.. vscode -Uri (parse resolved-keybindings-uri))))
         (.then (fn [^js doc]
-                 (js->clj (jsonc/parse (.getText doc)) :keywordize-keys true))))))
+                 (js->clj (jsonc/parse (.getText doc)) :keywordize-keys true)))
+        (.catch (constantly nil)))))
 
 (defn keybindings-path
   "Returns the path of the user's keybindings.json in the `user-dir` folder, for the profile that `storage`,
@@ -99,21 +103,17 @@
                   (into [] (comp (filter map?) (map (fn [entry] (update-keys entry keyword)))) %)
                   [])))))
 
-(defn- read-default-keybindings+
-  "Returns a promise of the keys VS Code resolved for Calva's `manifest` keybindings with the current keyboard
-   layout, or of the manifest's keys for the platform when those can't be read."
-  [manifest]
-  (let [fallback #(command-keys/platform-keybindings manifest (platform))]
-    (-> (read-resolved-keybindings+)
-        (.then (fn [resolved]
-                 (let [keybindings (command-keys/calva-keybindings manifest resolved)]
-                   (if (seq keybindings) keybindings (fallback)))))
-        (.catch fallback))))
-
-(defn manifest-keybindings
+(defn- manifest-keybindings
   "Returns the keybindings in Calva's manifest."
   [^js vscode-context]
   (js->clj (.. vscode-context -extension -packageJSON -contributes -keybindings) :keywordize-keys true))
+
+(defn output-views-custom-keybindings+
+  "Returns a promise of the user's keybindings of commands the Output views handle, as
+   `command-keys/output-views-custom-keybindings` returns them."
+  [^js vscode-context]
+  (.then (read-user-keybindings+ vscode-context)
+         #(command-keys/output-views-custom-keybindings (manifest-keybindings vscode-context) %)))
 
 (defn- manifest-commands
   "Returns the commands of Calva's manifest, those it lists and those it binds."
@@ -123,12 +123,21 @@
         (.. vscode-context -extension -packageJSON -contributes -commands)))
 
 (defn read-keybindings+
-  "Returns a promise of Calva's keybindings with the user's own keybindings of Calva's commands applied."
+  "Returns a promise of the keybindings, with the user's own applied: `:repl-input/keybindings`, Calva's,
+   parsed, and `:repl-input/chord-keybindings`, those that decide which keys start a chord. When VS Code's
+   resolved keybindings can't be read, the defaults are the manifest's, with the keys for the platform."
   [^js vscode-context]
-  (let [manifest (manifest-keybindings vscode-context)]
-    (-> (js/Promise.all #js [(read-default-keybindings+ manifest) (read-user-keybindings+ vscode-context)])
-        (.then (fn [[defaults user]]
-                 (command-keys/with-user-keybindings defaults (manifest-commands vscode-context manifest) user))))))
+  (let [manifest (manifest-keybindings vscode-context)
+        for-platform (command-keys/platform-keybindings manifest (platform))]
+    (-> (js/Promise.all #js [(read-resolved-keybindings+) (read-user-keybindings+ vscode-context)])
+        (.then (fn [[resolved user]]
+                 (let [calva-keybindings (or (seq (command-keys/calva-keybindings manifest resolved)) for-platform)]
+                   {:repl-input/keybindings
+                    (command-keys/parsed (command-keys/with-user-keybindings
+                                           calva-keybindings (manifest-commands vscode-context manifest) user))
+                    :repl-input/chord-keybindings
+                    (chord-starts/by-first-key (command-keys/with-user-keybindings
+                                                 (or (seq resolved) for-platform) (constantly true) user))}))))))
 
 (def history-key "calva.replInput.history")
 

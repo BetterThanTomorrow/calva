@@ -60,41 +60,39 @@
    :vscode/context @util/vscode-context})
 
 (defn show-sidebar-output-log!
+  "Sets the output page in the Output Sidebar `webview-view`. The page gets the output log when it has loaded."
   [^js webview-view]
   (reset! output-sidebar-showing-output-log? true)
   (core/set-webview-html! (sidebar-context) {:webview-panel webview-view
-                                             :view-kind :output-sidebar})
-  (core/set-code-theme! (sidebar-context)
-                        {:color-theme-kind (.. ^js @util/vscode -window -activeColorTheme -kind)
-                         :webview-panel webview-view}))
-
-(defn post-output-sidebar-log!
-  []
-  (run! #(core/post-message-to-webview @output-sidebar-webview-view %)
-        (output-log/messages "output-sidebar")))
+                                             :view-kind :output-sidebar}))
 
 (defn apply-sidebar-help-or-output-log!
+  "Shows the output log in the Output Sidebar `webview-view` when the sidebar is an Output Destination or its
+   REPL Input is on. Otherwise shows the help, and clears the sidebar's log."
   [^js webview-view]
-  (let [destination? (output-sidebar-in-setting? (current-output-destinations))]
-    (if (input-host/enabled? "output-sidebar")
+  (let [input-enabled? (input-host/enabled? "output-sidebar")]
+    (if input-enabled?
       (input-host/view-page-set! "output-sidebar")
       (input-host/view-disposed! "output-sidebar"))
     (set! (.-title webview-view) (input-host/view-title "output-sidebar"))
-    (if (or destination? (input-host/enabled? "output-sidebar"))
+    (if (or input-enabled? (output-sidebar-in-setting? (current-output-destinations)))
+      (show-sidebar-output-log! webview-view)
       (do
-        (show-sidebar-output-log! webview-view)
-        (post-output-sidebar-log!))
-      (set-sidebar-help! webview-view))
-    (when-not destination?
-      (output-log/clear! "output-sidebar"))))
+        (set-sidebar-help! webview-view)
+        (output-log/clear! "output-sidebar")))))
+
+(defn- log-and-post!
+  "Logs `message` for the Output Sidebar, and posts it to the sidebar when it is open."
+  [message]
+  (output-log/log! "output-sidebar" message)
+  (when @output-sidebar-webview-view
+    (core/post-message-to-webview @output-sidebar-webview-view message)))
 
 (defn add-output-sidebar-message!
-  "Posts `message` to the Output Sidebar, and logs it for a page that shows the log later."
+  "Logs `message` for the Output Sidebar, and posts it, while the sidebar is an Output Destination."
   [message]
   (when (output-sidebar-in-setting? (current-output-destinations))
-    (output-log/log! "output-sidebar" message)
-    (when @output-sidebar-webview-view
-      (core/post-message-to-webview @output-sidebar-webview-view message))))
+    (log-and-post! message)))
 
 (defn add-context-subscription!
   [subscription]
@@ -228,12 +226,11 @@
 
 (defn ^:export end-evaluation
   "Tells the Output Sidebar that the evaluation `evaluation-id` ended, also after the sidebar stopped being
-   an Output Destination while the evaluation ran."
+   an Output Destination while the evaluation ran, when it still shows its output."
   [evaluation-id]
-  (let [message (output-messages/evaluation-ended-message evaluation-id)]
-    (if (output-sidebar-in-setting? (current-output-destinations))
-      (add-output-sidebar-message! message)
-      (core/post-message-to-webview @output-sidebar-webview-view message))))
+  (when (or @output-sidebar-showing-output-log?
+            (output-sidebar-in-setting? (current-output-destinations)))
+    (log-and-post! (output-messages/evaluation-ended-message evaluation-id))))
 
 (defn ^:export clear-output-sidebar
   []

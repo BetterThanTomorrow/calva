@@ -1,5 +1,6 @@
 (ns calva.repl.webview.app-db
   (:require
+   [calva.repl.webview.chords :as chords]
    [calva.repl.webview.images :as images]
    [calva.repl.webview.input.actions :as input-actions]
    [calva.repl.webview.printed-code.actions :as printed-code-actions]
@@ -181,6 +182,7 @@
   "The handlers of the actions in their own keyword namespaces, by the namespace."
   {"repl-input" #'input-actions/handle-action
    "printed-code" #'printed-code-actions/handle-action
+   "chords" #'chords/handle-action
    "keybindings-note" #'handle-keybindings-note-action})
 
 (def ^:private copy-effects

@@ -43,3 +43,40 @@
         "A form that opens at the end of a line folds")
     (is (nil? (sut/fold-at forms 31 40))
         "The last line has no fold")))
+
+(deftest outermost-folds-test
+  (is (= [[1 39] [41 50]]
+         (sut/outermost-folds [[41 50] [5 13] [36 37] [1 39] [29 38] [44 45]]))
+      "The folds that aren't inside another, in the order they open")
+  (is (= [] (sut/outermost-folds nil))))
+
+(deftest without-fold-test
+  (is (= [[1 39] [5 13]]
+         (sut/without-fold [[1 39] [5 13] [29 38] [36 37]] [29 38]))
+      "The folds inside the fold go with it"))
+
+(deftest outside-folds-test
+  (is (= [1 5 5 13 14]
+         (map #(sut/outside-folds [[5 13] [7 9]] %) [1 5 8 13 14]))
+      "Inside a fold, the place is where the outermost starts"))
+
+(deftest folded-parts-test
+  (testing "a fold is cut out of the parts, and its chevron goes where its line starts"
+    (is (= [[:chevron [1 39]] "{" [:folded [1 39] [(subs text 1 39)]] "}"]
+           (sut/folded-parts text [text] [[1 39]])))
+    (is (= [(subs text 0 24) [:chevron [29 38]] " :c (" [:folded [29 38] [(subs text 29 38)]] ")}"]
+           (sut/folded-parts text [text] [[29 38]]))))
+  (testing "colored parts keep their classes on both sides of a cut"
+    (is (= [[:chevron [2 5]] [:span {:class "a"} "(("]
+            [:folded [2 5] [[:span {:class "a"} "x"] "\n" [:span {:class "b"} "y"]]]
+            [:span {:class "b"} "))"]]
+           (sut/folded-parts "((x\ny))" [[:span {:class "a"} "((x"] "\n" [:span {:class "b"} "y))"]] [[2 5]]))))
+  (testing "a fold inside another isn't drawn"
+    (is (= (sut/folded-parts text [text] [[1 39]])
+           (sut/folded-parts text [text] [[5 13] [1 39] [36 37]]))))
+  (testing "folds on one line, as they show, have one chevron"
+    (is (= [[:chevron [1 4]] "[" [:folded [1 4] ["1\n2"]] "] [" [:folded [7 10] ["3\n4"]] "]"]
+           (sut/folded-parts "[1\n2] [3\n4]" ["[1\n2] [3\n4]"] [[1 4] [7 10]]))))
+  (testing "without folds, the parts are as they were"
+    (is (= ["a" [:span {:class "b"} "c"]]
+           (sut/folded-parts "ac" ["a" [:span {:class "b"} "c"]] nil)))))

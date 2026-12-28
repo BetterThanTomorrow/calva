@@ -2,6 +2,7 @@
   (:require
    [calva.repl.webview.fake-document :as fake-document]
    [calva.repl.webview.near-colors :as sut]
+   [calva.repl.webview.printed-code.block-folds :as block-folds]
    [calva.repl.webview.printed-code.editor :as printed-code-editor]
    [cljs.test :refer-macros [deftest is testing]]))
 
@@ -112,3 +113,18 @@
     (sut/set-near! block true)
     (sut/release-kept!)
     (is (spans? block) "A kept block that came near keeps its spans when the selection leaves")))
+
+(deftest folded-block-test
+  (sut/forget-reports!)
+  (let [[block] (array-seq (.-children (output-with-code)))
+        code (code-of block)
+        folded? #(some? (.querySelector code "[data-fold]"))]
+    (printed-code-editor/drawn! code colors)
+    (block-folds/set-folds! code [[1 4]])
+    (sut/set-near! block false)
+    (is (folded?) "A far block keeps its folds")
+    (is (not (block-folds/colored? code)) "without the spans of its colors")
+    (sut/set-near! block true)
+    (is (folded?) "and has them when it comes near again")
+    (is (block-folds/colored? code) "with its colors")
+    (is (= "(a b)" (.-textContent code)))))

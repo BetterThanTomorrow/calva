@@ -44,10 +44,11 @@
     (is (= [[:printed-code/fx.set-marks [[0 1 "code-bracket-0"] [2 3 "code-bracket-0"] [0 1 "code-matched-bracket"]]]
             [:printed-code/fx.set-forms [[0 1 0] [2 3 0]]]]
            (:uf/fxs (sut/handle-action db [:printed-code/ax.set-brackets {:editor 4
-                                                                         :version 2
-                                                                         :brackets {:brackets [[0 1 0] [2 3 0]]
-                                                                                    :matched [[0 1]]}}]))))
+                                                                          :version 2
+                                                                          :brackets {:brackets [[0 1 0] [2 3 0]]
+                                                                                     :matched [[0 1]]}}]))))
     (is (nil? (:uf/fxs (sut/handle-action db [:printed-code/ax.set-brackets {:editor 4 :version 3 :brackets {}}])))))
-  (is (= [[:printed-code/fx.set-command-keys {:keys #{"ctrl+alt+right"} :chords #{}}]]
-         (:uf/fxs (sut/handle-action db [:printed-code/ax.set-command-keys {:keys ["Ctrl+Alt+Right"] :chords []}])))
-      "The command keys are matched as the REPL Input matches them"))
+  (is (= [[:printed-code/fx.set-command-keys {:keys #{"ctrl+alt+right" "meta+k"} :chords #{"meta+k"}}]
+          [:chords/fx.set-chord-starts :printed-code #{"meta+k"}]]
+         (:uf/fxs (sut/handle-action db [:printed-code/ax.set-command-keys {:keys ["Ctrl+Alt+Right" "cmd+k"] :chords ["cmd+k"]}])))
+      "The command keys and chords are matched as the REPL Input matches them"))

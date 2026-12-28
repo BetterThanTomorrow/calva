@@ -41,14 +41,37 @@
     (= target js/document) js/window.scrollY
     (= "output-scroller" (.-id target)) (.-scrollTop target)))
 
+(defn- keep-tops!
+  "Keeps where the page has scrolled the output to, so the scroll doesn't read as the user's."
+  []
+  (let [^js scroller (js/document.getElementById "output-scroller")]
+    (swap! !tops assoc scroller (.-scrollTop scroller) js/document js/window.scrollY)))
+
 (defn- scroll-to-end!
-  "Scrolls the output to its end, in the page, or in its own scroller when the REPL Input is below it, and
-   keeps where it left them."
+  "Scrolls the output to its end, in the page, or in its own scroller when the REPL Input is below it."
   []
   (when-let [^js scroller (js/document.getElementById "output-scroller")]
     (set! (.-scrollTop scroller) (.-scrollHeight scroller))
     (js/scrollTo 0 js/document.documentElement.scrollHeight)
-    (swap! !tops assoc scroller (.-scrollTop scroller) js/document js/window.scrollY)))
+    (keep-tops!)))
+
+(defn scroll-root
+  "Returns the element the output scrolls in: its own scroller while the REPL Input is below it, else the
+   document."
+  []
+  (if (.. js/document -body -classList (contains "repl-input-on"))
+    (js/document.getElementById "output-scroller")
+    js/document))
+
+(defn view-top
+  "Returns where the part of the output that shows starts in the window."
+  []
+  (let [^js root (scroll-root)]
+    (if (= root js/document)
+      0
+      (.-top (.getBoundingClientRect root)))))
+
+
 
 (defn set-anchoring!
   "Turns the browser's scroll anchoring off while the view is `following?` arriving output, and on otherwise.
@@ -78,6 +101,31 @@
   (set-anchoring! true)
   (some-> @!anchoring-timer js/clearTimeout)
   (reset! !anchoring-timer (js/setTimeout resume-anchoring! anchoring-pause-ms)))
+
+(def ^:private hold-rounds 8)
+
+(defn- scroll-by!
+  "Scrolls the output `distance` pixels down, as a scroll of the page's own, and returns true when it moved."
+  [distance]
+  (let [^js root (scroll-root)
+        ^js scroller (if (= root js/document) (.-scrollingElement js/document) root)
+        before (.-scrollTop scroller)]
+    (set! (.-scrollTop scroller) (+ before distance))
+    (keep-tops!)
+    (not= before (.-scrollTop scroller))))
+
+(defn hold-place!
+  "Scrolls the output until a place in it, with its top at `place-top` in the window, is at `top`. `place-top`
+   returns nil when the place doesn't show. The place can move as more of the output is laid out, so this
+   measures again after each scroll, a few times, for as long as the output can scroll."
+  [top place-top]
+  (loop [rounds hold-rounds]
+    (let [distance (some-> (place-top) (- top))]
+      (when (and distance
+                 (<= 1 (abs distance))
+                 (pos? rounds)
+                 (scroll-by! distance))
+        (recur (dec rounds))))))
 
 (defn follow!
   "Scrolls the output to its end while auto scrolling is on, with scroll anchoring off until output has

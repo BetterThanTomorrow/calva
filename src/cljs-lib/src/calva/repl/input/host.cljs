@@ -3,13 +3,13 @@
    extension derives for them and posts to them, and the context they evaluate in."
   (:require
    [calva.repl.input.brackets :as brackets]
-   [calva.repl.input.command-keys :as command-keys]
    [calva.repl.input.completion :as completion]
    [calva.repl.input.config :as config]
    [calva.repl.input.context :as context]
    [calva.repl.input.focus :as focus]
    [calva.repl.input.highlighting :as highlighting]
    [calva.repl.input.history :as history]
+   [calva.repl.input.page-keys :as page-keys]
    [calva.repl.input.records :as records]
    [calva.repl.input.semantic-tokens :as semantic-tokens]
    [calva.repl.input.setting :as setting]
@@ -26,6 +26,7 @@
    :repl-input/focused nil
    :repl-input/last-focused nil
    :repl-input/keybindings []
+   :repl-input/chord-keybindings {}
    :repl-input/settings {}
    :repl-input/applied-cursor-contexts nil
    :repl-input/evaluations {}
@@ -197,15 +198,6 @@
       (release-cursor-contexts!))
     (apply-focused-contexts!)))
 
-(defn- command-keys-for
-  "The command keys of `record`, with `:completion-list-keys`, the keys of those that hold while its
-   completion list is open."
-  [{:repl-input/keys [keybindings settings] :as state} record]
-  (let [context (command-keys/context state record)]
-    (assoc (command-keys/command-keys keybindings context)
-           :completion-list-keys (:keys (command-keys/command-keys keybindings
-                                                                   (merge context (completion/contexts true settings)))))))
-
 (def ^:private derived-messages
   "The messages that post what the extension derives for a REPL Input, by the record key that holds it."
   {:repl-input/command-keys "repl-input-command-keys"
@@ -241,7 +233,7 @@
           with-contexts (assoc record :repl-input/cursor-contexts (js->clj (.cursorContexts ^js @!adapter doc)))
           derived (highlighting/with-text-highlighting
                    (assoc with-contexts
-                          :repl-input/command-keys (command-keys-for state with-contexts)
+                          :repl-input/command-keys (page-keys/repl-input-keys state with-contexts)
                           :repl-input/editor-settings (config/editor-settings settings)
                           :repl-input/brackets (document-brackets settings doc)))]
       (swap! !state assoc-in [:repl-input/records id] derived)
@@ -289,14 +281,13 @@
   (config/read-settings (:repl-input/keybindings @!state)))
 
 (defn load-keybindings!
-  "Reads the keys VS Code resolved for Calva's keybindings with the current keyboard layout, falling back
-   on the manifest's keys for the platform, with the user's own keybindings of Calva's commands, and derives
-   the REPL Inputs' command keys from them."
+  "Reads the keybindings, VS Code's and Calva's with the user's own applied, and derives the REPL Inputs'
+   command keys from them."
   []
   (when-let [vscode-context @util/vscode-context]
     (.then (config/read-keybindings+ vscode-context)
            (fn [keybindings]
-             (swap! !state assoc :repl-input/keybindings (command-keys/parsed keybindings))
+             (swap! !state merge keybindings)
              (settings-changed! (read-settings))))))
 
 (defn- editor-namespace

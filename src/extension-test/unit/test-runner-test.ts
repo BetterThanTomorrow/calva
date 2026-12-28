@@ -220,4 +220,32 @@ apple`
 - {:key1 "value1", :key2 "value2"}
 + {:key1 "wrongValue"}`);
   });
+
+  it('maps all texts of a result, and leaves the rest as it is', () => {
+    const red = (s: string) => `<red>${s}</red>`;
+    const withoutRed = (s: string) => s.replace(/<\/?red>/g, '');
+    const result = {
+      type: 'fail',
+      ns: 'core',
+      context: [],
+      index: 1,
+      var: 'test',
+      file: 'core.clj',
+      line: 7,
+      message: red('a message'),
+      expected: '(match? {:a [31]} x)',
+      actual: `{:a (mismatch (expected 31) (actual ${red('3')}))}`,
+      error: red('an error'),
+      diffs: [[red('{:a 3}'), [red('{:a [31]}'), '']]],
+    } as unknown as cider.TestResult;
+
+    expectLib.expect(cider.mapTexts(result, withoutRed)).toStrictEqual({
+      ...result,
+      message: 'a message',
+      actual: '{:a (mismatch (expected 31) (actual 3))}',
+      error: 'an error',
+      diffs: [['{:a 3}', ['{:a [31]}', '']]],
+    });
+    expectLib.expect(result.message).toBe(red('a message'));
+  });
 });
