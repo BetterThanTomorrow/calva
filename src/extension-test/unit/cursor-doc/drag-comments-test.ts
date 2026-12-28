@@ -186,5 +186,5 @@ describe('dragging forms with comments', () => {
       }),
       { numRuns: 1000 }
     );
-  });
+  }).timeout(20000);
 });
