@@ -90,7 +90,7 @@ export function currentTopLevelDefined(
     while (cursor.forwardSexp(true, true, true)) {
       cursor.forwardWhitespace();
       // skip over metadata, if present
-      while (cursor.getToken().raw.startsWith('^')) {
+      while (cursor.tokenBeginsMetadata()) {
         cursor.forwardSexp(true, false, true);
         cursor.forwardWhitespace();
       }

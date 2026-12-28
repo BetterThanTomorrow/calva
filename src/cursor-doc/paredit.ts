@@ -2631,6 +2631,20 @@ export async function dragSexprBackwardDown(doc: EditableDocument, p = doc.selec
 }
 
 /**
+ * Moves the cursor past what has to be commented out together: the next form with its metadata, or
+ * the metadata alone when the form begins on a line below.
+ * @returns true if the cursor was moved, false otherwise.
+ */
+export function forwardFormOrMetadataAbove(cursor: LispTokenCursor): boolean {
+  const formCursor = cursor.clone();
+  while (formCursor.tokenBeginsMetadata() && formCursor.forwardSexp()) {
+    formCursor.forwardWhitespace();
+  }
+  const isFormBelow = formCursor.line !== cursor.line;
+  return cursor.forwardSexp(true, !isFormBelow, true);
+}
+
+/**
  * Checks if a semi-colon would break the structure of the document at the given position.
  * @returns The position where the structure would break, or false if it would not.
  */
@@ -2669,7 +2683,7 @@ export function _semiColonWouldBreakStructureWhere(
     }
 
     const offsetBeforeMoving = probeCursor.offsetStart;
-    const moved = probeCursor.forwardSexp(true, true, true);
+    const moved = forwardFormOrMetadataAbove(probeCursor);
     if (probeCursor.line !== startCursor.line) {
       return offsetBeforeMoving; // the sexp in front ends on a different line
     }

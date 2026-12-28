@@ -138,6 +138,14 @@ describe('Structural editing with metadata', () => {
     ]
   );
 
+  describeCommand('Typing a semicolon', (doc) => paredit.insertSemiColon(doc), [
+    ['|^{:m 1}•(b)', ';|^{:m 1}•(b)'],
+    ['|^:m ^{:n "s"} ;; c•(b)', ';|^:m ^{:n "s"} ;; c•(b)'],
+    ['|a ^String (b•c)', ';|a •^String (b•c)'],
+    ['|a ^{:m "s"} (b•c)', ';|a •^{:m "s"} (b•c)'],
+    ['|a ^{:m•1}•(b)', ';|a •^{:m•1}•(b)'],
+  ]);
+
   /**
    * A quote mark always stays with its form, since it is part of the form's first token. Metadata
    * should do the same, so a command gives the same result with metadata in the place of the quote.

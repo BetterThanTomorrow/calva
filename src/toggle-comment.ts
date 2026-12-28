@@ -288,7 +288,7 @@ function resolveStructuralBreakOffset(
     return closeToMove(cursor, scope);
   }
   const endCursor = cursor.clone();
-  if (endCursor.forwardSexp(true, true, true)) {
+  if (paredit.forwardFormOrMetadataAbove(endCursor)) {
     return scope.affectedLineSet.has(endCursor.line) ? false : wouldBreakWhere;
   }
   return wouldBreakWhere;
