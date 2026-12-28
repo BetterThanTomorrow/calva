@@ -16,6 +16,8 @@ Changes to Calva.
 - Fix: Structural editor sometimes wrongly navigates metadata and can delete code
 - Fix: Dragging pairs and signature help go wrong after an ignored form, like `#_foo`, in the same list
 - Fix: Structurally editing a list with a reader tag, like `#foo [a]`, can lose the tag or give it to another form
+- Fix: Slurp Sexp Backward in an empty list can delete a bracket or a comment
+- Fix: Slurp and Barf Sexp Backward in an ignored list, like `#_(a)`, make the `#_` ignore another form
 
 ## [2.0.614] - 2026-12-08
 

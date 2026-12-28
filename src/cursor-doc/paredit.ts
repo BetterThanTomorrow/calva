@@ -995,13 +995,16 @@ export async function forwardSlurpSexp(doc: EditableDocument, selections = doc.s
 }
 
 /**
- * Returns the range of a list's opening: the bracket, and any metadata and reader tags before it.
+ * Returns the range of a list's opening: the bracket, and any metadata, reader tags and `#_` before it.
  * @param insideStart the offset right after the bracket
  */
 function rangeOfListOpening(doc: EditableDocument, insideStart: number): ModelEditRange {
   const cursor = doc.getTokenCursor(insideStart);
   cursor.previous();
   cursor.backwardToFormStart();
+  while (cursor.backwardThroughAnyIgnore()) {
+    // There can be several, like in `#_ #_ (a) b`
+  }
   return [cursor.offsetStart, insideStart];
 }
 
@@ -1040,22 +1043,21 @@ function backwardSlurpSexpEdits(doc: EditableDocument, start: number): ModelEdit
     return backwardSlurpSexpEdits(doc, prevSexpStart);
   }
 
-  if (isFormEmpty) {
+  // The end of the previous sexp, or of a comment after it
+  const prevEndCursor = doc.getTokenCursor(openStart);
+  prevEndCursor.backwardWhitespace(false);
+  const isAfterComment = prevEndCursor.getPrevToken().type === 'comment';
+
+  if (isFormEmpty && !isAfterComment) {
     // Empty form: remove whitespace + opening + internal whitespace, insert the opening at sexp start
-
-    // Find end of previous sexp
-    const sexpEndCursor = cursor.clone();
-    sexpEndCursor.forwardForm();
-    const prevSexpEnd = sexpEndCursor.offsetStart;
-
     const closeOffset = insideCursor.offsetStart;
 
     return [
-      new ModelEdit('changeRange', [prevSexpEnd, closeOffset, '']),
+      new ModelEdit('changeRange', [prevEndCursor.offsetStart, closeOffset, '']),
       new ModelEdit('changeRange', [prevSexpStart, prevSexpStart, open]),
     ];
   } else {
-    // Non-empty form: remove the opening, insert it at whitespace end (preserves one space)
+    // Remove the opening, insert it at whitespace end (preserves one space, and any comment)
     return [
       new ModelEdit('changeRange', [openStart, openEnd, '']),
       new ModelEdit('changeRange', [afterWhitespace, afterWhitespace, open]),

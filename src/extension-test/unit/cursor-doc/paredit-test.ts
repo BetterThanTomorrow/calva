@@ -4745,6 +4745,64 @@ describe('paredit', () => {
             .expect(textNotation.textAndSelection(a))
             .toEqual(textNotation.textAndSelection(b));
         });
+        const ignoredLists = [
+          ['x #_(|)', '#_(x|)'],
+          ['[x #_(|b) y]', '[#_(x |b) y]'],
+          ['[x #_ #_ (|) y z]', '[#_ #_ (x|) y z]'],
+          ['[x #_^:m (|) y]', '[#_^:m (x|) y]'],
+          ['(x [#_(|)])', '([x #_(|)])'],
+        ];
+        for (const [before, after] of ignoredLists) {
+          it(`keeps the list ignored, ${before} becomes ${after}`, async () => {
+            const doc = textNotation.docFromTextNotation(before);
+            await paredit.backwardSlurpSexp(doc);
+            expectLib.expect(textNotation.textNotationFromDoc(doc)).toEqual(after);
+          });
+        }
+        const commentsBeforeList = [
+          [';; a••(|)', '(;; a••|)'],
+          ['[x ;a•(|) y]', '[(x ;a•|) y]'],
+          ['[x ;a•#_(|) y]', '[#_(x ;a•|) y]'],
+        ];
+        for (const [before, after] of commentsBeforeList) {
+          it(`keeps the comment before an empty list, ${before} becomes ${after}`, async () => {
+            const doc = textNotation.docFromTextNotation(before);
+            await paredit.backwardSlurpSexp(doc);
+            expectLib.expect(textNotation.textNotationFromDoc(doc)).toEqual(after);
+          });
+        }
+      });
+
+      it('only moves code, and neither loses nor adds any', async () => {
+        const sortedCode = (text: string) => text.replace(/\s/g, '').split('').sort().join('');
+        const texts = [
+          '[x #_() y]',
+          '[x #_ #_ ^:m (b c) y]',
+          ';; a\n\n()',
+          '[x ; a\n () #_z #foo [] y]',
+          '(def ^:private #_() x "")',
+          'x) () (y',
+        ];
+        const commands = [
+          paredit.backwardSlurpSexp,
+          paredit.forwardSlurpSexp,
+          paredit.backwardBarfSexp,
+          paredit.forwardBarfSexp,
+        ];
+        for (const text of texts) {
+          for (const command of commands) {
+            for (let offset = 0; offset <= text.length; offset++) {
+              const doc = new model.StringDocument(text);
+              doc.selections = [new model.ModelEditSelection(offset)];
+              await command(doc);
+              const at = `${text.slice(0, offset)}|${text.slice(offset)}`;
+              const code = sortedCode(doc.model.getText(0, Infinity));
+              expectLib
+                .expect([command.name, at, code])
+                .toEqual([command.name, at, sortedCode(text)]);
+            }
+          }
+        }
       });
     });
 
@@ -4822,6 +4880,22 @@ describe('paredit', () => {
         it('barfs first form in list including meta and readers', async () => {
           const a = textNotation.docFromTextNotation('(^{:a b} #c ^d "foo"|)');
           const b = textNotation.docFromTextNotation('^{:a b} #c ^d "foo"(|)');
+          await paredit.backwardBarfSexp(a);
+          expectLib
+            .expect(textNotation.textAndSelection(a))
+            .toEqual(textNotation.textAndSelection(b));
+        });
+        it('keeps the list ignored', async () => {
+          const a = textNotation.docFromTextNotation('[#_(x |b) y]');
+          const b = textNotation.docFromTextNotation('[x #_(|b) y]');
+          await paredit.backwardBarfSexp(a);
+          expectLib
+            .expect(textNotation.textAndSelection(a))
+            .toEqual(textNotation.textAndSelection(b));
+        });
+        it('keeps the list ignored when barfing its last form', async () => {
+          const a = textNotation.docFromTextNotation('[#_(x|) y]');
+          const b = textNotation.docFromTextNotation('[x #_(|) y]');
           await paredit.backwardBarfSexp(a);
           expectLib
             .expect(textNotation.textAndSelection(a))
