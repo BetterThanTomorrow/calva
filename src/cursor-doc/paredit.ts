@@ -644,13 +644,7 @@ export function rangeToBackwardDownList(
   goPastWhitespace = false
 ): ModelEditRange {
   const cursor = doc.getTokenCursor(offset);
-  do {
-    cursor.backwardWhitespace();
-    if (cursor.getPrevToken().type === 'close') {
-      break;
-    }
-  } while (cursor.backwardSexp());
-  if (cursor.backwardDownList()) {
+  if (cursor.backwardDownListSkippingMeta()) {
     if (goPastWhitespace) {
       cursor.backwardWhitespace();
     }
@@ -1847,7 +1841,7 @@ export async function raiseSexp(
   const isCaretTrailing = formEnd - start < start - formStart;
   const startCursor = doc.getTokenCursor(formStart);
   const endCursor = startCursor.clone();
-  if (endCursor.forwardSexp()) {
+  if (endCursor.forwardForm()) {
     const raised = doc.model.getText(startCursor.offsetStart, endCursor.offsetStart);
     startCursor.backwardList();
     endCursor.forwardList();
@@ -1916,22 +1910,23 @@ export async function transpose(
   newPosOffset: { fromLeft?: number; fromRight?: number } = {}
 ) {
   const cursor = doc.getTokenCursor(right);
+  cursor.backwardToFormStart();
   cursor.backwardWhitespace();
   if (cursor.getPrevToken().type == 'open') {
-    cursor.forwardSexp();
+    cursor.forwardForm();
   }
   cursor.forwardWhitespace();
   if (cursor.getToken().type == 'close') {
-    cursor.backwardSexp();
+    cursor.backwardForm();
   }
   if (cursor.getToken().type != 'close') {
     const rightStart = cursor.offsetStart;
-    if (cursor.forwardSexp()) {
+    if (cursor.forwardForm()) {
       const rightEnd = cursor.offsetStart;
-      cursor.backwardSexp();
+      cursor.backwardForm();
       cursor.backwardWhitespace();
       const leftEnd = cursor.offsetStart;
-      if (cursor.backwardSexp()) {
+      if (cursor.backwardForm()) {
         const leftStart = cursor.offsetStart,
           leftText = doc.model.getText(leftStart, leftEnd),
           rightText = doc.model.getText(rightStart, rightEnd);
@@ -2538,33 +2533,27 @@ export async function dragSexprForwardDown(doc: EditableDocument, p = doc.select
   const currentRange = doc.getTokenCursor(p).rangeForCurrentForm(p);
   const newPosOffset = p - currentRange[0];
   const cursor = doc.getTokenCursor(currentRange[0]);
-  while (cursor.forwardSexp()) {
-    cursor.forwardWhitespace();
-    const token = cursor.getToken();
-    if (token.type === 'open') {
-      const listStart = cursor.offsetStart;
-      const deleteLength = wsInfo.rightWsRange[1] - currentRange[0];
-      const insertStart = listStart + token.raw.length;
-      const newCursorPos = insertStart - deleteLength + newPosOffset;
-      const insertText =
-        doc.model.getText(...currentRange) + (wsInfo.rightWsHasNewline ? '\n' : ' ');
-      return doc.model.edit(
-        [
-          new ModelEdit('insertString', [
-            insertStart,
-            insertText,
-            [p, p],
-            [newCursorPos, newCursorPos],
-          ]),
-          new ModelEdit('deleteRange', [currentRange[0], deleteLength]),
-        ],
-        {
-          selections: [new ModelEditSelection(newCursorPos)],
-          skipFormat: false,
-          undoStopBefore: true,
-        }
-      );
-    }
+  if (cursor.forwardForm() && cursor.downListSkippingMeta()) {
+    const deleteLength = wsInfo.rightWsRange[1] - currentRange[0];
+    const insertStart = cursor.offsetStart;
+    const newCursorPos = insertStart - deleteLength + newPosOffset;
+    const insertText = doc.model.getText(...currentRange) + (wsInfo.rightWsHasNewline ? '\n' : ' ');
+    return doc.model.edit(
+      [
+        new ModelEdit('insertString', [
+          insertStart,
+          insertText,
+          [p, p],
+          [newCursorPos, newCursorPos],
+        ]),
+        new ModelEdit('deleteRange', [currentRange[0], deleteLength]),
+      ],
+      {
+        selections: [new ModelEditSelection(newCursorPos)],
+        skipFormat: false,
+        undoStopBefore: true,
+      }
+    );
   }
 }
 
@@ -2603,38 +2592,31 @@ export async function dragSexprBackwardDown(doc: EditableDocument, p = doc.selec
   const wsInfo = collectWhitespaceInfo(doc, p);
   const currentRange = doc.getTokenCursor(p).rangeForCurrentForm(p);
   const newPosOffset = p - currentRange[0];
-  const cursor = doc.getTokenCursor(currentRange[1]);
-  while (cursor.backwardSexp()) {
+  const cursor = doc.getTokenCursor(currentRange[0]);
+  if (cursor.backwardDownListSkippingMeta()) {
+    const insertStart = cursor.offsetStart;
     cursor.backwardWhitespace();
-    const token = cursor.getPrevToken();
-    if (token.type === 'close') {
-      cursor.previous();
-      const listEnd = cursor.offsetStart;
-      cursor.backwardWhitespace();
-      const siblingWsInfo = collectWhitespaceInfo(doc, cursor.offsetStart);
-      const deleteLength = currentRange[1] - wsInfo.leftWsRange[0];
-      const insertStart = listEnd;
-      const newCursorPos = insertStart + newPosOffset + 1;
-      let insertText = doc.model.getText(...currentRange);
-      insertText = (siblingWsInfo.leftWsHasNewline ? '\n' : ' ') + insertText;
-      return doc.model.edit(
-        [
-          new ModelEdit('deleteRange', [wsInfo.leftWsRange[0], deleteLength]),
-          new ModelEdit('insertString', [
-            insertStart,
-            insertText,
-            [p, p],
-            [newCursorPos, newCursorPos],
-          ]),
-        ],
-        {
-          selections: [new ModelEditSelection(newCursorPos)],
-          skipFormat: false,
-          undoStopBefore: true,
-        }
-      );
-      break;
-    }
+    const siblingWsInfo = collectWhitespaceInfo(doc, cursor.offsetStart);
+    const deleteLength = currentRange[1] - wsInfo.leftWsRange[0];
+    const newCursorPos = insertStart + newPosOffset + 1;
+    let insertText = doc.model.getText(...currentRange);
+    insertText = (siblingWsInfo.leftWsHasNewline ? '\n' : ' ') + insertText;
+    return doc.model.edit(
+      [
+        new ModelEdit('deleteRange', [wsInfo.leftWsRange[0], deleteLength]),
+        new ModelEdit('insertString', [
+          insertStart,
+          insertText,
+          [p, p],
+          [newCursorPos, newCursorPos],
+        ]),
+      ],
+      {
+        selections: [new ModelEditSelection(newCursorPos)],
+        skipFormat: false,
+        undoStopBefore: true,
+      }
+    );
   }
 }
 
