@@ -210,3 +210,122 @@
  :b
  2
  :c 3}
+
+;; = Metadata
+;; A form and its metadata stay together, in drags and in the other structural commands. When the
+;; command isn't a drag, the case names it.
+
+;; == 20. Type hints and metadata maps
+;; On greeting, drag forward. Its type hint follows, and who keeps its metadata.
+
+(defn greet [^String greeting ^{:doc "Who to greet"} who]
+  (str greeting ", " who "!"))
+
+;; == 21. The cursor beside the metadata
+;; Right before or right after ^{:doc "b"}, drag forward. b follows, with all of its metadata.
+
+(let [b "b"]
+  [^{:doc "b"} ^:private ^String b :c :d])
+
+;; == 22. Metadata on a line of its own
+;; On (def meta-a 1), drag forward. The metadata and both comments follow.
+
+;; above meta-a
+^{:doc "Metadata for a"}
+(def meta-a 1) ; beside meta-a
+
+;; above meta-b
+(def meta-b 2) ; beside meta-b
+
+;; == 23. Pairs with metadata
+;; On a, drag forward twice. Its type hint, value and comment follow.
+
+(let [^String a "a" ; beside a
+      ^{:tag String} b "b"
+      c "c"]
+  (str a b c))
+
+;; == 24. A comment that belongs to no form, and metadata
+;; In "belongs to no form", drag forward twice. The comment moves past the vector together with its
+;; metadata, and then past :c.
+
+(list
+ :a
+
+ ;; belongs to no form
+
+ ^{:doc "b"} [:b]
+ :c
+ :d)
+
+;; == 25. Ignored forms with metadata
+;; Right before #_, drag forward. The metadata follows, and the vector is still ignored.
+
+(list :a #_^{:doc "b"} [:b] :c)
+
+;; == 26. Kill/Delete Sexp Forward
+;; Right before (defn, kill forward. (def after-count-bytes 1) is still there.
+
+(defn count-bytes [^"[B" b]
+  (alength b))
+(def after-count-bytes 1)
+
+;; == 27. Transpose
+;; Between the vectors, transpose. They swap, together with their metadata.
+
+(list ^{:doc "a"} [:a] ^{:doc "b"} [:b])
+
+;; == 28. Raise Sexp
+;; Right before or right after (str x), raise. The type hint follows.
+
+(fn [x]
+  (when x
+    ^String (str x)))
+
+;; == 29. Slurp Sexp Backward and Barf Sexp Backward
+;; In the empty vector, slurp backward. The vector gets :a and keeps its metadata. Barfing backward
+;; gives :a back.
+
+(list :a ^{:doc "empty"} [] :c)
+
+;; == 30. Slurp Sexp Backward and Barf Sexp Backward, with a reader tag
+;; Right before "sv", slurp backward, and then barf backward. The tag stays with the vector.
+
+(comment
+  (list :a #java.util.Locale ["sv" "SE"])
+  :rcf)
+
+;; == 31. Slurp Sexp Backward and Barf Sexp Backward, in an ignored vector
+;; In the empty vector, slurp backward, and then barf backward. The vector is still ignored.
+
+(list :a #_[] :c)
+
+;; == 32. Drag Sexp Backward Up and Drag Sexp Forward Down
+;; On :b, drag backward up. It lands before the metadata of the vector. Drag forward down, and it is
+;; back in the vector.
+
+(list :a ^{:doc "b and c"} [:b :c] :d)
+
+;; == 33. Toggle Comment
+;; On :b, toggle comment twice. The #_ comes before the metadata, and goes away again.
+
+(list :a ^{:doc "b"} [:b] :c)
+
+;; == 34. Commenting out metadata
+;; Select from ^{:doc to the end of "1.0"}, and toggle comment. The metadata is commented out, and
+;; the vector stays. Undo, and type a semicolon right before ^{:doc. The semicolon gets a line of
+;; its own, since the metadata continues on the next line.
+
+(def meta-c
+  ^{:doc "Metadata for the vector"
+    :added "1.0"}
+  [:c])
+
+;; == 35. Format Current Form
+;; Remove the spaces before (inc x). Right after ^{:doc "d"}, format the current form. (inc x) gets
+;; its indentation back.
+
+(def meta-d
+  ^{:doc "d"}
+  (fn [x]
+    (inc x)))
