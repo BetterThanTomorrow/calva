@@ -3351,8 +3351,14 @@ describe('paredit', () => {
               '(a ^"[Lb;" c)••;; lo|ne••(d)••(e)',
               '(a ^"[Lb;" c)••(d)••;; lo|ne••(e)'
             );
-            const inPair = '{:a 1•• ;; lo|ne•• :b ^{:c 2}• [1 2]• :d 3}';
-            await expectDragForward(inPair, inPair);
+            await expectDragBothWays(
+              '{:a 1•• ;; lo|ne•• :b ^{:c 2}• [1 2]• :d 3}',
+              '{:a 1• :b ^{:c 2}• [1 2]•• ;; lo|ne•• :d 3}'
+            );
+            await expectDragBothWays(
+              '(let [a 1••      ;; lo|ne••      s ^String (.x y)•      b 2]•  s)',
+              '(let [a 1•      s ^String (.x y)••      ;; lo|ne••      b 2]•  s)'
+            );
           });
 
           it('drags the comment when the cursor is in its indentation', async () => {
@@ -3400,12 +3406,8 @@ describe('paredit', () => {
           });
 
           it('does nothing when other code is on the line of the form', async () => {
-            const hintBelow = '(let [a 1••      ;; lo|ne••      s ^String (.x y)]•  s)';
-            const hintAbove = '(let [s ^String (.x y)••      ;; lo|ne••      a 1]•  s)';
             const unfinished = '(do•  a••  ;; lo|ne••  b "c•  )';
-            await expectDragForward(hintBelow, hintBelow);
             await expectDragForward(unfinished, unfinished);
-            await expectDragBackward(hintAbove, hintAbove);
           });
 
           it('does nothing when more than whitespace is between the comment and the form', async () => {

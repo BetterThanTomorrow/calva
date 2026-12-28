@@ -34,7 +34,10 @@ const blockItem = (range: ModelEditRange): Item => ({
   endsWithCommentBelow: false,
 });
 
-/** Stands in for code that isn't understood, like some forms with metadata. */
+/**
+ * Stands in for code with no form that can be dragged past, like a stray comma, or a pair ignored
+ * with `#_#_`.
+ */
 const unknownItem: Item = {
   range: [0, 0],
   isBlock: false,
@@ -60,33 +63,6 @@ export function commentBlockAt(
   }
   return endsWithComments(doc, above).below < block[1] ? block : undefined;
 }
-
-/** Returns the end of the form at `end`, or of the form after it when metadata ends at `end`. */
-function endAfterMetadata(doc: EditableDocument, end: number): number {
-  const before = doc.getTokenCursor(end);
-  before.backwardSexp();
-  const after = doc.getTokenCursor(end);
-  return before.tokenBeginsMetadata() && after.forwardSexp()
-    ? endAfterMetadata(doc, after.offsetStart)
-    : end;
-}
-
-/**
- * Returns a `siblingOf` that has metadata together with the form it belongs to. In a list of pairs,
- * the metadata counts as a form, and there is no sibling when that cuts a pair short.
- */
-const withMetadata =
-  (doc: EditableDocument, siblingOf: SiblingOf): SiblingOf =>
-  (direction, range) => {
-    const sibling = siblingOf(direction, range);
-    if (!sibling) {
-      return undefined;
-    }
-    const [start, siblingEnd] = sibling;
-    const end = endAfterMetadata(doc, siblingEnd);
-    const isWhole = end === siblingEnd || doc.getTokenCursor(start).tokenBeginsMetadata();
-    return isWhole ? [start, end] : undefined;
-  };
 
 /** Returns the forms on the line of `range`, on one side of it, with the nearest one first. */
 function othersOnLine(
@@ -297,8 +273,7 @@ export function dragCommentBlock(
   { range, offset }: { range: ModelEditRange; offset: number },
   siblingOf: SiblingOf
 ) {
-  const formOf = withMetadata(doc, siblingOf);
-  const item = itemBeside(doc, direction, range, formOf);
+  const item = itemBeside(doc, direction, range, siblingOf);
   if (!item || item.hasFunction) {
     return;
   }
@@ -306,7 +281,7 @@ export function dragCommentBlock(
   const [first, second] = isForward ? [blockItem(range), item] : [item, blockItem(range)];
   const gaps = gapsAround(doc, first.range, second.range);
   const [[start], , [, end]] = gaps;
-  const [above, below] = itemsAround(doc, [first, second], [start, end], formOf);
+  const [above, below] = itemsAround(doc, [first, second], [start, end], siblingOf);
   if (!canChangePlaces(doc, gaps, above, below)) {
     return;
   }

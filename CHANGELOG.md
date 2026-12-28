@@ -13,6 +13,8 @@ Changes to Calva.
 - Fix: [The Output View loses its output when it is moved to another window](https://github.com/BetterThanTomorrow/calva/issues/3343)
 - Fix: [`cmd+k cmd+m` with the focus in an Output view also minimizes the window](https://github.com/BetterThanTomorrow/calva/issues/3341)
 - Fix: [Weird behavior when clicking and folding long outputs in the REPL output view](https://github.com/BetterThanTomorrow/calva/issues/3349)
+- Fix: Structural editor sometimes wrongly navigates metadata and can delete code
+- Fix: Dragging pairs and signature help go wrong after an ignored form, like `#_foo`, in the same list
 
 ## [2.0.614] - 2026-12-08
 
