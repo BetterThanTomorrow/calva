@@ -7,8 +7,9 @@ import _ = require('lodash');
 import * as vscode from 'vscode';
 import * as pareditConfig from './paredit-config';
 import type * as lexer from './lexer';
-import { ownerOfCommentAt } from './attached-comments';
+import { ownerOfCommentAt, skipIndentationOfComment } from './attached-comments';
 import { swapForms } from './swap-forms';
+import { commentBlockAt, dragCommentBlock, SiblingOf } from './drag-comment-block';
 
 type FormatterConfig = formatterConfig.FormatterConfig;
 type EditableDocument = model.EditableDocument;
@@ -2367,15 +2368,24 @@ export function currentSexpsRange(
 }
 
 /**
- * Drags the form at `offset`, or the form that owns the comment there, past its sibling, together
- * with their comments. Does nothing when the comment at `offset` wouldn't move with the form.
+ * Drags the form at `cursorOffset`, or the form that owns the comment there, past its sibling,
+ * together with their comments. Does nothing when the comment wouldn't move with the form. A
+ * comment block that belongs to no form is dragged by itself.
  */
 function dragSexpr(
   doc: EditableDocument,
   direction: 'backward' | 'forward',
-  offset: number,
+  cursorOffset: number,
   config?: PareditConfig
 ) {
+  const offset = skipIndentationOfComment(doc, cursorOffset);
+  const inPairs = isInPairsList(doc.getTokenCursor(offset), config);
+  const siblingOf: SiblingOf = (towards, range) =>
+    siblingSexpsRange(doc, towards, range, inPairs, config);
+  const block = commentBlockAt(doc, offset, siblingOf);
+  if (block) {
+    return dragCommentBlock(doc, direction, { range: block, offset }, siblingOf);
+  }
   const owner = ownerOfCommentAt(doc, offset);
   if (owner === null) {
     return;
@@ -2414,7 +2424,8 @@ function siblingSexpsRange(
     cursor.forwardSexp();
   }
   const range = currentSexpsRange(doc, cursor, cursor.offsetStart, usePairs, config);
-  return range[1] <= start || end <= range[0] ? range : undefined;
+  const isBeside = direction === 'backward' ? range?.[1] <= start : end <= range?.[0];
+  return isBeside && range[0] < range[1] ? range : undefined;
 }
 
 export async function dragSexprBackward(

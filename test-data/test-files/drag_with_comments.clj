@@ -128,14 +128,11 @@
 
   :rcf)
 
-;; == 12. Comments that belong to no form
+;; == 12. Comments beside the function of a call
 ;; In any of the comments, drag in both directions. Nothing happens.
 
 (list ; beside list
  :a
-
- ;; blank lines around
-
  :b)
 
 (:require ; beside :require
@@ -184,3 +181,32 @@
 ;; above top-b
 (def top-b 2) ; beside top-b
 ;; => #'drag-with-comments/top-b
+
+;; == 18. Comments that belong to no form
+;; In "belongs to no form", drag forward until it stops, and then backward until it stops. The
+;; comment moves past a line of forms at a time, or a comment, and the code stays the same. At the
+;; end, the closing bracket gets a line of its own, and it stays there.
+
+(list
+ :a ; beside a
+
+ ;; belongs to no form,
+ ;; and has two lines
+
+ ;; above b
+ :b :c ; beside c
+
+ ;; another one
+
+ :d) ; beside d
+
+;; == 19. Comments that belong to no form, and pairs
+;; In "belongs to no form", drag forward and backward. The comment moves past a pair at a time.
+
+{:a 1
+
+ ;; belongs to no form
+
+ :b
+ 2
+ :c 3}

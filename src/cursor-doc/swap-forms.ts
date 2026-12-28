@@ -12,7 +12,7 @@ import {
 } from './attached-comments';
 
 /** Text for an edit. `from` is the offset it is copied from, when it is in the document. */
-type Piece = { text: string; from?: number };
+export type Piece = { text: string; from?: number };
 
 /** Two ranges of the document, and the text they are replaced with. */
 type Swap = {
@@ -22,12 +22,12 @@ type Swap = {
   newRight: Piece[];
 };
 
-const copy = (doc: EditableDocument, start: number, end: number): Piece => ({
+export const copy = (doc: EditableDocument, start: number, end: number): Piece => ({
   text: doc.model.getText(start, end),
   from: start,
 });
 
-const textOf = (pieces: Piece[]) => pieces.map(({ text }) => text).join('');
+export const textOf = (pieces: Piece[]) => pieces.map(({ text }) => text).join('');
 
 /** Returns the column after `pieces`, when they start in the column `start`. */
 function columnAfter(pieces: Piece[], start: number): number {
@@ -129,7 +129,7 @@ function movingForms(
 const hasCommentsAfter = ({ trailing, below }: MovingForm) => trailing[0] < below[1];
 
 /** Returns `pieces` for a place that starts in the column `start`, with the comment after them. */
-const withTrailing = (
+export const withTrailing = (
   doc: EditableDocument,
   pieces: Piece[],
   trailing: ModelEditRange,

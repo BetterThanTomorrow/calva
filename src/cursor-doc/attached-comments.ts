@@ -246,7 +246,7 @@ export function endOfCodeBefore(doc: EditableDocument, offset: Offset): Offset |
 }
 
 /** Returns true at the function position of a call, such as at `do` and `:require`. */
-const isAtFunction = (cursor: LispTokenCursor) =>
+export const isAtFunction = (cursor: LispTokenCursor) =>
   ['id', 'kw'].includes(cursor.getToken().type) && /^#?\($/.test(cursor.getPrevToken().raw);
 
 /** Returns the start of the form before the cursor, unless it is the function of a call. */
@@ -312,6 +312,13 @@ function ownerOfCommentLine(doc: EditableDocument, row: Row): Offset | null {
     : firstFormOn(doc, end);
 }
 
+/** Returns the start of the comment that `offset` is in the indentation of, or else `offset`. */
+export function skipIndentationOfComment(doc: EditableDocument, offset: Offset): Offset {
+  const [row, col] = rowCol(doc, offset);
+  const [token] = tokensOn(linesOf(doc)[row]);
+  return isComment(token) && col < token.offset ? offsetOf(doc, row, token) : offset;
+}
+
 /**
  * Returns the start of the only form that the comment at `offset` can belong to, `null` when there
  * is no such form, and `undefined` when there is no comment at `offset`.
@@ -325,4 +332,41 @@ export function ownerOfCommentAt(doc: EditableDocument, offset: Offset): Offset 
   return tokens.some((token) => isComment(token) && token.offset < col)
     ? ownerOfCommentAfterCode(doc, row)
     : undefined;
+}
+
+/**
+ * Returns the row of the comment line at `offset`. For a comment after an opening bracket it is the
+ * row below.
+ */
+function rowOfCommentLines(doc: EditableDocument, offset: Offset): Row | undefined {
+  const [row, col] = rowCol(doc, offset);
+  const line = linesOf(doc)[row];
+  if (isCommentLine(line)) {
+    return row;
+  }
+  return openingBracketComment(line)?.offset < col ? row + 1 : undefined;
+}
+
+/**
+ * Returns the comment lines at `offset`, when no form is right below them, and they don't continue
+ * a comment or a result above them. A comment after an opening bracket is one of the lines.
+ */
+export function commentLinesWithNoFormBelow(
+  doc: EditableDocument,
+  offset: Offset
+): ModelEditRange | undefined {
+  const lines = linesOf(doc);
+  const row = rowOfCommentLines(doc, offset);
+  if (row === undefined) {
+    return undefined;
+  }
+  const { first, others, end } = commentLinesAt(lines, row);
+  if (row < others || !hasNoForm(lines[end])) {
+    return undefined;
+  }
+  const bracketComment = openingBracketComment(lines[first - 1]);
+  const start = bracketComment
+    ? offsetOf(doc, first - 1, bracketComment)
+    : offsetOf(doc, others, tokensOn(lines[others])[0]);
+  return [start, endOfLine(doc, end - 1)];
 }
