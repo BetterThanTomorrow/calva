@@ -8,9 +8,10 @@
             ["vscode" :as vscode]
             [macros :refer [deftest-async]]))
 
-;; Calva reads this document when a REPL Input in an Output view has mounted, which is the extension
-;; host's side of the webview's `repl-input-mounted` message.
-(def ^:private resolved-keybindings-uri "vscode://defaultsettings/keybindings.json")
+;; What Calva logs when the Output View's page tells that it has loaded, and that its REPL Input has mounted.
+(def ^:private page-loaded "output-view page loaded")
+
+(def ^:private repl-input-mounted "REPL Input mounted in output-view")
 
 (defn- wait-for+
   "Resolves with the value of `f` once it is truthy, and rejects when `timeout-ms` passed before that."
@@ -32,14 +33,32 @@
        (mapcat #(.-tabs %))
        (some #(when (some-> % .-input .-viewType (.includes "calva.output-view")) %))))
 
-(defn- keybindings-read?
+(defn- extension-logs-path
+  "Returns the path of the folder where the window's extensions have their log folders."
   []
-  (some #(= resolved-keybindings-uri (str (.-uri %))) vscode/workspace.textDocuments))
+  (path/dirname (.. (joyride/extension-context) -logUri -fsPath)))
+
+(defn- calva-log-path
+  []
+  (path/join (extension-logs-path) "betterthantomorrow.calva" "Calva Log.log"))
+
+(defn- calva-log
+  "Returns the text of Calva's log, or an empty text when there is no log."
+  []
+  (let [log-path (calva-log-path)]
+    (if (fs/existsSync log-path)
+      (fs/readFileSync log-path "utf8")
+      "")))
+
+(defn- logged-since?
+  "True when Calva's log has `message` after its first `position` characters."
+  [position message]
+  (string/includes? (subs (calva-log) position) message))
 
 (defn- renderer-log-path
-  "Returns the path of the window's renderer log, two folders up from Joyride's extension host log folder."
+  "Returns the path of the window's renderer log, next to the folder with the extensions' log folders."
   []
-  (path/join (path/dirname (path/dirname (.. (joyride/extension-context) -logUri -fsPath))) "renderer.log"))
+  (path/join (path/dirname (extension-logs-path)) "renderer.log"))
 
 (defn- renderer-log-entries
   "Returns the last `n` entries of the renderer log that are errors or mention webviews. An entry is a
@@ -57,20 +76,31 @@
            (take-last n)
            (map #(string/join "\n" (take 6 %)))))))
 
-(defn- print-mount-diagnosis!
-  "Prints what the window shows when the REPL Input hasn't mounted: the Output View tab, the setting, whether
-   the keybindings document is open, and the renderer log's webview and error entries."
-  []
+(defn- print-diagnosis!
+  "Prints what the window shows when Calva hasn't logged `message`: the Output View tab, the setting, the end of
+   Calva's log, and the renderer log's webview and error entries."
+  [message]
   (let [setting (.get (vscode/workspace.getConfiguration "calva") "outputViews.replInput")
         lines (concat [""
-                       "The REPL Input didn't mount. What the window shows:"
+                       (str "Calva didn't log: " message)
                        (str "Output View tab: " (or (some-> (output-view-tab) .-label) "none"))
                        (str "calva.outputViews.replInput: " (js/JSON.stringify setting))
-                       (str "Keybindings document open: " (boolean (keybindings-read?)))
-                       (str "Webview and error entries in " (renderer-log-path) ":")]
+                       (str "The end of " (calva-log-path) ":")]
+                      (if (fs/existsSync (calva-log-path))
+                        (take-last 10 (string/split-lines (calva-log)))
+                        ["(no such file)"])
+                      [(str "Webview and error entries in " (renderer-log-path) ":")]
                       (or (seq (renderer-log-entries 10)) ["(none)"])
                       [""])]
     (js/process.stdout.write (string/join "\n" lines))))
+
+(defn- wait-for-log+
+  "Resolves once Calva has logged `message` after `position`. Prints the diagnosis when that takes too long."
+  [position message]
+  (-> (wait-for+ (str "Calva to log: " message) 30000 #(logged-since? position message))
+      (p/catch (fn [error]
+                 (print-diagnosis! message)
+                 (p/rejected error)))))
 
 (defn- set-repl-input+
   "Sets the REPL Input setting, and resolves once the extension host reads the new value. That can be after
@@ -93,38 +123,33 @@
         (wait-for+ "the Output View to close" 10000 #(not (output-view-tab)))))
 
 (def ^:private off-hold-ms
-  "How long the test holds the Output View open with the REPL Input off before it checks that nothing
-   mounted. With the REPL Input off, nothing the test can see tells that the page loaded."
-  10000)
+  "How long the test holds the Output View open after its page has loaded with the REPL Input off, before it
+   checks that nothing mounted."
+  5000)
 
 (deftest-async output-view-repl-input
-  (let [!mounted? (atom false)
-        listener (vscode/workspace.onDidOpenTextDocument
-                  #(when (= resolved-keybindings-uri (str (.-uri %)))
-                     (reset! !mounted? true)))]
-    (-> (p/do
-          (set-repl-input+ #js {"output-view" false "output-sidebar" false})
-          (p/let [tab (open-output-view+)
-                  _ (p/delay off-hold-ms)]
-            (testing "With the REPL Input off"
-              (is (= "REPL Output" (.-label tab))
-                  "The Output View opens")
-              (is (not (or @!mounted? (keybindings-read?)))
-                  "No REPL Input mounts")))
-          (close-output-view+)
-          (set-repl-input+ #js {"output-view" true "output-sidebar" false})
-          (p/let [tab (open-output-view+)
-                  mounted? (-> (wait-for+ "the REPL Input to mount" 30000 #(deref !mounted?))
-                               (p/catch (fn [error]
-                                          (print-mount-diagnosis!)
-                                          (p/rejected error))))]
-            (testing "With the REPL Input on"
-              (is (= "REPL" (.-label tab))
-                  "The Output View opens")
-              (is mounted?
-                  "The REPL Input mounts in the Output View"))))
-        (p/handle (fn [result error]
-                    (.dispose listener)
-                    (p/do (close-output-view+)
-                          (set-repl-input+ js/undefined)
-                          (if error (p/rejected error) result)))))))
+  (-> (p/do
+        (set-repl-input+ #js {"output-view" false "output-sidebar" false})
+        (p/let [position (count (calva-log))
+                tab (open-output-view+)
+                _ (wait-for-log+ position page-loaded)
+                _ (p/delay off-hold-ms)]
+          (testing "With the REPL Input off"
+            (is (= "REPL Output" (.-label tab))
+                "The Output View opens")
+            (is (not (logged-since? position repl-input-mounted))
+                "No REPL Input mounts")))
+        (close-output-view+)
+        (set-repl-input+ #js {"output-view" true "output-sidebar" false})
+        (p/let [position (count (calva-log))
+                tab (open-output-view+)
+                mounted? (wait-for-log+ position repl-input-mounted)]
+          (testing "With the REPL Input on"
+            (is (= "REPL" (.-label tab))
+                "The Output View opens")
+            (is mounted?
+                "The REPL Input mounts in the Output View"))))
+      (p/handle (fn [result error]
+                  (p/do (close-output-view+)
+                        (set-repl-input+ js/undefined)
+                        (if error (p/rejected error) result))))))
