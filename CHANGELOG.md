@@ -4,6 +4,8 @@ Changes to Calva.
 
 ## [Unreleased]
 
+## [2.0.615] - 2026-12-28
+
 - [Drag Sexp Backward/Forward moves a form together with the comments that belong to it](https://github.com/BetterThanTomorrow/calva/issues/3073)
 - Fix: [Stopping clojure-lsp during startup leaves the server running](https://github.com/BetterThanTomorrow/calva/issues/3361)
 - Bump deps-clj to v1.12.8.1691
