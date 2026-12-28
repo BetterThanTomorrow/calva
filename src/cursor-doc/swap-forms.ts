@@ -1,11 +1,13 @@
 import { EditableDocument, ModelEdit, ModelEditRange } from './model';
 import {
+  commasAt,
   endOfCodeBefore,
   endsWithComments,
   EndsWithComments,
   hasNoFormBelow,
   restOfLine,
   RestOfLine,
+  rowCol,
   startWithComments,
 } from './attached-comments';
 
@@ -27,8 +29,35 @@ const copy = (doc: EditableDocument, start: number, end: number): Piece => ({
 
 const textOf = (pieces: Piece[]) => pieces.map(({ text }) => text).join('');
 
-const rowCol = (doc: EditableDocument, offset: number) =>
-  doc.getTokenCursor(offset).doc.getRowCol(offset);
+/** Returns the column after `pieces`, when they start in the column `start`. */
+function columnAfter(pieces: Piece[], start: number): number {
+  const text = textOf(pieces);
+  const lineStart = text.lastIndexOf('\n') + 1;
+  return text.length - lineStart + (lineStart ? 0 : start);
+}
+
+/**
+ * Copies the comment at the end of a line, from the end of the code before it, to `column`. The
+ * lines that continue the comment move sideways with it, and so stay aligned with it.
+ */
+function copyTrailing(
+  doc: EditableDocument,
+  [start, end]: ModelEditRange,
+  column: number
+): Piece[] {
+  const [row, col] = rowCol(doc, start);
+  const [endRow] = rowCol(doc, end);
+  const added = { text: ' '.repeat(Math.max(0, column - col)) };
+  const removed = Math.max(0, col - column);
+  const pieces: Piece[] = [];
+  let lineStart = start;
+  for (let next = row + 1; next <= endRow; next++) {
+    const nextStart = doc.model.getOffsetForLine(next);
+    pieces.push(copy(doc, lineStart, nextStart), added);
+    lineStart = nextStart + removed;
+  }
+  return [...pieces, copy(doc, lineStart, end)];
+}
 
 /**
  * Returns where the two forms end with the comments that move with them. The comment lines below a
@@ -45,16 +74,18 @@ function endsOfSwap(
   return [hasNoFormAfter ? leftEnds.below : leftEnds.results, rightEnd];
 }
 
-const hasRange = ([start, end]: ModelEditRange) => start < end;
-
 /** A form that is swapped, with the comments that move with it. */
 type MovingForm = {
   /** From the start of the comments before the form to the end of the form. */
   form: ModelEditRange;
+  /** Where the form itself starts on its line. */
+  column: number;
   /** Commas right after the form. They stay in their place, like other whitespace. */
   commas: string;
-  /** The comments after the form. An empty range when there are none. */
-  comments: ModelEditRange;
+  /** The comment at the end of the form's line. An empty range when there is none. */
+  trailing: ModelEditRange;
+  /** The comment lines below the form. An empty range when there are none. */
+  below: ModelEditRange;
   startsWithComment: boolean;
   /** True when the only comment after the form can as well be after closing brackets. */
   canFollowBrackets: boolean;
@@ -66,14 +97,16 @@ function movingForm(
   ends: EndsWithComments,
   commentsEnd: number
 ): MovingForm {
-  const [row, col] = rowCol(doc, end);
-  const [commas] = /^,*/.exec(doc.model.getLineText(row).slice(col));
-  const commentsStart = end + commas.length;
+  const commas = commasAt(doc, end);
+  const trailingStart = end + commas.length;
+  const trailingEnd = Math.max(trailingStart, ends.trailing);
   const startWithComment = startWithComments(doc, start);
   return {
     form: [startWithComment, end],
+    column: rowCol(doc, start)[1],
     commas,
-    comments: [commentsStart, Math.max(commentsStart, commentsEnd)],
+    trailing: [trailingStart, trailingEnd],
+    below: [trailingEnd, Math.max(trailingEnd, commentsEnd)],
     startsWithComment: startWithComment < start,
     canFollowBrackets: commentsEnd === ends.trailing && !ends.isTrailingResult,
   };
@@ -93,22 +126,39 @@ function movingForms(
   ];
 }
 
-/**
- * Returns the comments after the left form, and the closing brackets, for the right form's place.
- * Code and closing brackets don't end up in a comment.
- */
-function commentsAndBrackets(
+const hasCommentsAfter = ({ trailing, below }: MovingForm) => trailing[0] < below[1];
+
+/** Returns `pieces` for a place that starts in the column `start`, with the comment after them. */
+const withTrailing = (
   doc: EditableDocument,
-  { comments, canFollowBrackets }: MovingForm,
-  { hasCode, brackets, isListComment }: RestOfLine,
-  lineBreak: Piece
+  pieces: Piece[],
+  trailing: ModelEditRange,
+  start: number
+): Piece[] => [...pieces, ...copyTrailing(doc, trailing, columnAfter(pieces, start))];
+
+const lineBreak = (doc: EditableDocument, column: number): Piece => ({
+  text: doc.model.lineEnding + ' '.repeat(column),
+});
+
+/**
+ * Returns the text that replaces the right form and the closing brackets after it. Code and closing
+ * brackets don't end up in a comment.
+ */
+function leftFormInRightPlace(
+  doc: EditableDocument,
+  left: MovingForm,
+  right: MovingForm,
+  { hasCode, brackets, isListComment }: RestOfLine
 ): Piece[] {
-  if (!hasRange(comments) || !hasCode) {
-    return [copy(doc, ...comments), { text: brackets }];
+  const start = rowCol(doc, right.form[0])[1];
+  const form = [copy(doc, ...left.form), { text: right.commas }];
+  const withComments = [...withTrailing(doc, form, left.trailing, start), copy(doc, ...left.below)];
+  if (!hasCode || !hasCommentsAfter(left)) {
+    return [...withComments, { text: brackets }];
   }
-  return brackets && canFollowBrackets && !isListComment
-    ? [{ text: brackets }, copy(doc, ...comments)]
-    : [copy(doc, ...comments), lineBreak, { text: brackets }];
+  return brackets && left.canFollowBrackets && !isListComment
+    ? withTrailing(doc, [...form, { text: brackets }], left.trailing, start)
+    : [...withComments, lineBreak(doc, right.column), { text: brackets }];
 }
 
 function swapWithComments(
@@ -117,26 +167,27 @@ function swapWithComments(
   rightForm: ModelEditRange
 ): Swap {
   const [left, right] = movingForms(doc, leftForm, rightForm);
-  const lineBreak = { text: doc.model.lineEnding + ' '.repeat(rowCol(doc, rightForm[0])[1]) };
   const codeEnd = right.startsWithComment ? endOfCodeBefore(doc, left.form[0]) : undefined;
-  const rest = restOfLine(doc, right.comments[1]);
-  const restComment = rest.commentEnd ? [copy(doc, rest.end, rest.commentEnd)] : [];
-  const changesRest = hasRange(left.comments) || restComment.length > 0;
+  const leftStart = codeEnd ?? left.form[0];
+  const rightEnd = right.below[1];
+  const rest = restOfLine(doc, rightEnd);
+  const trailing: ModelEditRange = rest.commentEnd ? [rest.end, rest.commentEnd] : right.trailing;
+  const changesRest = hasCommentsAfter(left) || rest.commentEnd !== undefined;
+  const newLeft = [
+    ...(codeEnd === undefined ? [] : [lineBreak(doc, right.column)]),
+    copy(doc, ...right.form),
+    { text: left.commas },
+  ];
   return {
-    left: [codeEnd ?? left.form[0], left.comments[1]],
-    right: [right.form[0], changesRest ? rest.commentEnd ?? rest.end : right.comments[1]],
+    left: [leftStart, left.below[1]],
+    right: [right.form[0], changesRest ? rest.commentEnd ?? rest.end : rightEnd],
     newLeft: [
-      ...(codeEnd === undefined ? [] : [lineBreak]),
-      copy(doc, ...right.form),
-      { text: left.commas },
-      copy(doc, ...right.comments),
-      ...restComment,
+      ...withTrailing(doc, newLeft, trailing, rowCol(doc, leftStart)[1]),
+      copy(doc, ...right.below),
     ],
-    newRight: [
-      copy(doc, ...left.form),
-      { text: right.commas },
-      ...(changesRest ? commentsAndBrackets(doc, left, rest, lineBreak) : []),
-    ],
+    newRight: changesRest
+      ? leftFormInRightPlace(doc, left, right, rest)
+      : [copy(doc, ...left.form), { text: right.commas }],
   };
 }
 

@@ -11,13 +11,22 @@ type Item = {
   comma: string;
   hasAbove: boolean;
   hasTrailing: boolean;
+  /** Whether the comment at the end of the line goes on on the next line, aligned with it. */
+  isContinued: boolean;
   result?: string;
   separator: string;
 };
 
 type List = { open: string; close: string; form?: Item['form'] };
 
-type Drag = { list: List; items: Item[]; dragged: number; cursorAt: string };
+type Drag = {
+  list: List;
+  items: Item[];
+  /** Whether the last item's comment is after the closing bracket, when it can be. */
+  endsWithComment: boolean;
+  dragged: number;
+  cursorAt: string;
+};
 
 const lists: List[] = [
   { open: '', close: '' },
@@ -40,28 +49,48 @@ const forms: Item['form'][] = [
 
 const nameOf = (index: number) => `form${index}`;
 
-/** The item's text in the order the comments and the form come, one per line but the trailing. */
+/** The item's text in the order the comments and the form come. */
 function partsOf(list: List, item: Item, index: number) {
   const name = nameOf(index);
   return {
     above: item.hasAbove ? `;; above ${name}` : '',
     form: (list.form ?? item.form)(name),
     trailing: item.hasTrailing ? `; beside ${name}` : '',
+    continued: item.hasTrailing && item.isContinued ? `; more ${name}` : '',
     result: item.result ? `${item.result} result ${name}` : '',
   };
 }
 
-function textOf({ list, items }: Drag): string {
-  const text = items
-    .map((item, index) => {
-      const { above, form, trailing, result } = partsOf(list, item, index);
-      const formAndComma = form + item.comma;
-      const lines = [above, trailing ? `${formAndComma} ${trailing}` : formAndComma, result];
-      return (index ? item.separator : '') + lines.filter((line) => line).join('\n');
-    })
-    .join('');
-  const endsInComment = items[items.length - 1].hasTrailing || items[items.length - 1].result;
-  return `${list.open}${text}${endsInComment ? '\n' : ''}${list.close}`;
+function linesOf(list: List, item: Item, index: number, bracket: string): string {
+  const { above, form, trailing, continued, result } = partsOf(list, item, index);
+  const code = form + item.comma + bracket;
+  return [above, trailing ? `${code} ${trailing}` : code, continued, result]
+    .filter((line) => line)
+    .join('\n');
+}
+
+const alignContinued = (text: string) =>
+  text
+    .split('\n')
+    .map((line, row, lines) =>
+      line.startsWith('; more') ? ' '.repeat(lines[row - 1].indexOf('; beside')) + line : line
+    )
+    .join('\n');
+
+const isBracketBeforeComment = ({ list, endsWithComment }: Drag, last: Item): boolean =>
+  endsWithComment && last.hasTrailing && !last.result && /^[\]}]$/.test(list.close);
+
+function textOf(drag: Drag): string {
+  const { list, items } = drag;
+  const last = items[items.length - 1];
+  const hasComment = last.hasTrailing || last.result;
+  const isAfterBracket = isBracketBeforeComment(drag, last);
+  const texts = items.map((item, index) => {
+    const bracket = item === last && isAfterBracket ? list.close : '';
+    return (index ? item.separator : '') + linesOf(list, item, index, bracket);
+  });
+  const end = isAfterBracket ? '' : `${hasComment ? '\n' : ''}${list.close}`;
+  return alignContinued(list.open + texts.join('') + end);
 }
 
 const tokensOf = (doc: model.StringDocument) =>
@@ -99,6 +128,7 @@ const itemArbitrary: fc.Arbitrary<Item> = fc.record({
   comma: fc.constantFrom('', '', ','),
   hasAbove: fc.boolean(),
   hasTrailing: fc.boolean(),
+  isContinued: fc.boolean(),
   result: fc.constantFrom(undefined, undefined, ';=>', ';; =>', '; ->'),
   separator: fc.constantFrom('\n', '\n', '\n\n'),
 });
@@ -107,8 +137,9 @@ const dragArbitrary: fc.Arbitrary<Drag> = fc
   .record({
     list: fc.constantFrom(...lists),
     items: fc.array(itemArbitrary, 2, 4),
+    endsWithComment: fc.boolean(),
     dragged: fc.nat(3),
-    cursorAt: fc.constantFrom('form', 'above', 'beside', 'result'),
+    cursorAt: fc.constantFrom('form', 'above', 'beside', 'more', 'result'),
   })
   .map((drag) => ({ ...drag, dragged: drag.dragged % drag.items.length }));
 
@@ -120,7 +151,7 @@ const dragArbitrary: fc.Arbitrary<Drag> = fc
 function cursorOffset(drag: Drag): number {
   const text = textOf(drag);
   const { form } = partsOf(drag.list, drag.items[drag.dragged], drag.dragged);
-  const isBesideListEnd = drag.cursorAt === 'beside' && /\n.*[)\]]$/.test(form);
+  const isBesideListEnd = ['beside', 'more'].includes(drag.cursorAt) && /\n.*[)\]]$/.test(form);
   const comment = text.indexOf(`${drag.cursorAt} ${nameOf(drag.dragged)}`);
   return comment < 0 || isBesideListEnd ? text.indexOf(form) : comment;
 }

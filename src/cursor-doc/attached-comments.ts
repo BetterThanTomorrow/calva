@@ -1,4 +1,4 @@
-import { EditableDocument, ModelEditRange, TextLine } from './model';
+import { EditableDocument, ModelEditRange, StringDocument, TextLine } from './model';
 import type { Token } from './lexer';
 import type { LispTokenCursor } from './token-cursor';
 
@@ -17,12 +17,13 @@ type Row = number;
 
 const isComment = (token?: Token) => token?.type === 'comment';
 
-const isResultComment = (token?: Token) =>
-  isComment(token) && /^;+\s*(=>|->(?=\s)|⇒|→)/.test(token.raw);
+const resultMarker = /^;+\s*(=+>|-+>(?=\s)|⇒|→)/;
+
+const isResultComment = (token?: Token) => isComment(token) && resultMarker.test(token.raw);
 
 const linesOf = (doc: EditableDocument): TextLine[] => doc.getTokenCursor(0).doc.lines;
 
-const rowCol = (doc: EditableDocument, offset: Offset) =>
+export const rowCol = (doc: EditableDocument, offset: Offset) =>
   doc.getTokenCursor(offset).doc.getRowCol(offset);
 
 const offsetOf = (doc: EditableDocument, row: Row, token: Token) =>
@@ -30,6 +31,12 @@ const offsetOf = (doc: EditableDocument, row: Row, token: Token) =>
 
 const endOfLine = (doc: EditableDocument, row: Row) =>
   doc.model.getOffsetForLine(row) + doc.model.getLineText(row).length;
+
+/** Returns the commas right after a form or a bracket that ends at `offset`. */
+export function commasAt(doc: EditableDocument, offset: Offset): string {
+  const [row, col] = rowCol(doc, offset);
+  return /^,*/.exec(doc.model.getLineText(row).slice(col))[0];
+}
 
 /** Returns the tokens on the line that are code or comments, from the column `col`. */
 const tokensOn = (line?: TextLine, col = 0): Token[] =>
@@ -82,18 +89,29 @@ function endOfContinuation(lines: TextLine[], first: Row, end: Row): Row {
   return row;
 }
 
-/** A result goes on for as long as the text is indented, the way Calva writes long results. */
+/**
+ * Returns the row after the result's value, which can start and end on the lines below. A value
+ * that isn't complete before the row `end` ends on the result's own line.
+ */
+function endOfResultValue(lines: TextLine[], row: Row, end: Row): Row {
+  const [result, ...below] = lines.slice(row, end).map((line) => tokensOn(line)[0].raw);
+  const text = [result.replace(resultMarker, ''), ...below.map((raw) => raw.replace(/^;+/, ''))];
+  const cursor = new StringDocument(text.join('\n')).getTokenCursor(0);
+  return row + 1 + (cursor.forwardSexp() ? cursor.line : 0);
+}
+
+/**
+ * Returns the row after the result comments. A result goes on until its value is complete, and for
+ * as long as the text is indented, the way Calva writes long results.
+ */
 function endOfResults(lines: TextLine[], first: Row, end: Row): Row {
   let row = first;
-  let indented: string | undefined;
-  while (row < end) {
-    const [comment] = tokensOn(lines[row]);
-    if (isResultComment(comment)) {
-      indented = `${/^;+/.exec(comment.raw)[0]}   `;
-    } else if (!indented || !comment.raw.startsWith(indented)) {
-      break;
+  while (row < end && isResultComment(tokensOn(lines[row])[0])) {
+    const indented = `${/^;+/.exec(tokensOn(lines[row])[0].raw)[0]}   `;
+    row = endOfResultValue(lines, row, end);
+    while (row < end && tokensOn(lines[row])[0].raw.startsWith(indented)) {
+      row++;
     }
-    row++;
   }
   return row;
 }
@@ -108,6 +126,9 @@ function commentLinesAt(lines: TextLine[], row: Row): CommentLines {
   while (isCommentLine(lines[end])) {
     end++;
   }
+  if (openingBracketComment(lines[first - 1])) {
+    return { first, results: first, others: first, end };
+  }
   const results = endOfContinuation(lines, first, end);
   return { first, results, others: endOfResults(lines, results, end), end };
 }
@@ -120,7 +141,7 @@ export function startWithComments(doc: EditableDocument, start: Offset): Offset 
     return start;
   }
   const { first, others } = commentLinesAt(lines, row);
-  const bracketComment = others === first && openingBracketComment(lines[first - 1]);
+  const bracketComment = openingBracketComment(lines[first - 1]);
   if (bracketComment) {
     return offsetOf(doc, first - 1, bracketComment);
   }
@@ -173,7 +194,7 @@ export const hasNoFormBelow = (doc: EditableDocument, offset: Offset) =>
 /** What follows a form on its line. */
 export type RestOfLine = {
   hasCode: boolean;
-  /** The closing brackets, when no other code follows the form. */
+  /** The closing brackets, and commas right after them, when no other code follows the form. */
   brackets: string;
   /** Where the brackets end, or else where the code starts. */
   end: Offset;
@@ -196,7 +217,8 @@ export function restOfLine(doc: EditableDocument, formEnd: Offset): RestOfLine {
   if (code.some(({ type }) => type !== 'close')) {
     return { ...rest, end: start };
   }
-  const end = offsetOf(doc, row, code[code.length - 1]) + 1;
+  const bracketsEnd = offsetOf(doc, row, code[code.length - 1]) + 1;
+  const end = bracketsEnd + commasAt(doc, bracketsEnd).length;
   const comment = tokens.find(isComment);
   const isListComment = isResultComment(comment);
   return {
@@ -216,15 +238,16 @@ export function restOfLine(doc: EditableDocument, formEnd: Offset): RestOfLine {
  * trailing comment.
  */
 export function endOfCodeBefore(doc: EditableDocument, offset: Offset): Offset | undefined {
-  const [row, col] = rowCol(doc, offset);
-  const before = tokensOn(linesOf(doc)[row]).filter((token) => token.offset < col);
-  const last = before[before.length - 1];
-  return last && last.type !== 'open' ? offsetOf(doc, row, last) + last.raw.length : undefined;
+  const cursor = doc.getTokenCursor(offset);
+  const { line } = cursor;
+  cursor.backwardWhitespace(false);
+  const isAfterCode = cursor.line === line && !['open', 'eol'].includes(cursor.getPrevToken().type);
+  return isAfterCode ? cursor.offsetStart : undefined;
 }
 
-/** Returns true at the function position of a call, such as at `do` and `comment`. */
+/** Returns true at the function position of a call, such as at `do` and `:require`. */
 const isAtFunction = (cursor: LispTokenCursor) =>
-  cursor.getToken().type === 'id' && /^#?\($/.test(cursor.getPrevToken().raw);
+  ['id', 'kw'].includes(cursor.getToken().type) && /^#?\($/.test(cursor.getPrevToken().raw);
 
 /** Returns the start of the form before the cursor, unless it is the function of a call. */
 function moveToFormBefore(cursor: LispTokenCursor): Offset | null {
