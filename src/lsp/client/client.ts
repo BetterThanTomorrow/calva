@@ -12,6 +12,8 @@ import * as lspState from '../state';
 import * as tokenFilter from './semantic-token-filter';
 import * as api from '../api';
 import * as replInputCopy from '../repl-input-copy';
+import { stopServer } from '../commands/stop-client';
+import { spawnServer } from './server-process';
 
 /**
  * This can potentially be used to replace or alter the automatic command instrumentation performed by the
@@ -99,29 +101,38 @@ class TestTreeFeature implements vscode_lsp.StaticFeature {
 // Cache for semantic token type, so we don't need to hit the LSP server every time
 let commentTokenType: number | null = null;
 
+// Run JARs with system Java; anything else execute directly
+const serverCommand = (lsp_server_path: string) =>
+  path.extname(lsp_server_path) === '.jar'
+    ? {
+        command: path.join(process.env.JAVA_HOME, 'bin', 'java'),
+        args: ['-jar', lsp_server_path],
+      }
+    : { command: lsp_server_path, args: [] };
+
 type CreateClientParams = {
   lsp_server_path: string;
   uri: vscode.Uri;
   id: string;
 };
 export const createClient = (params: CreateClientParams): defs.LspClient => {
-  // Run JARs with system Java; anything else execute directly
-  let serverOptions: vscode_lsp.ServerOptions;
-  if (path.extname(params.lsp_server_path) === '.jar') {
-    serverOptions = {
-      command: path.join(process.env.JAVA_HOME, 'bin', 'java'),
-      args: ['-jar', params.lsp_server_path],
-    };
-  } else {
-    serverOptions = {
-      command: params.lsp_server_path,
-    };
-  }
+  const serverProcess = spawnServer({
+    ...serverCommand(params.lsp_server_path),
+    cwd: params.uri.fsPath,
+  });
+
+  // vscode-languageclient sometimes gives up on the server by itself, such as when initialize fails
+  // or the connection breaks. Waiting for the process lets the library's own stop() get going first.
+  const stopAbandonedServer = () =>
+    void serverProcess.then(
+      () => stopServer(lspClient),
+      () => undefined
+    );
 
   const client = new vscode_lsp.LanguageClient(
     'clojure',
     'Clojure Language Client',
-    serverOptions,
+    () => serverProcess,
     {
       workspaceFolder: {
         uri: params.uri,
@@ -139,6 +150,8 @@ export const createClient = (params: CreateClientParams): defs.LspClient => {
       errorHandler: {
         error: (err, message) => {
           console.error('Clojure-lsp languageclient failed to start', err, message);
+          // The library can't stop a client that is starting.
+          stopAbandonedServer();
           return {
             action: vscode_lsp.ErrorAction.Shutdown,
           };
@@ -266,16 +279,26 @@ export const createClient = (params: CreateClientParams): defs.LspClient => {
 
   client.onRequest('window/showMessageRequest', messages.handleShowMessageRequest);
 
-  void client.start().catch((err) => {
+  client.onDidChangeState(({ newState }) => {
+    if (newState === vscode_lsp.State.Stopped) {
+      stopAbandonedServer();
+    }
+  });
+
+  const started = client.start();
+  void started.catch((err) => {
     console.error('Client failed to start', err);
   });
 
-  return {
+  const lspClient: defs.LspClient = {
     id: params.id,
     uri: params.uri,
     client,
+    started,
+    serverProcess,
     get status() {
       return utils.lspClientStateToStatus(client.state);
     },
   };
+  return lspClient;
 };

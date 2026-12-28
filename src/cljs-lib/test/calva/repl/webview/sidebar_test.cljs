@@ -3,6 +3,7 @@
    [calva.repl.input.host :as input-host]
    [calva.repl.webview.core :as core]
    [calva.repl.webview.output-log :as output-log]
+   [calva.repl.webview.output-messages :as output-messages]
    [calva.repl.webview.sidebar :as sut]
    [cljs.test :refer-macros [async deftest testing is use-fixtures]]
    [clojure.string :as string]
@@ -263,58 +264,72 @@
                           :onDidDispose (constantly "dispose-subscription")
                           :onDidChangeVisibility (constantly "visibility-subscription")}
         vscode-stub #js {:workspace #js {:onDidChangeConfiguration
-                                         (test-util/wrap-spy on-did-change-configuration-spy)}
-                         :window #js {:activeColorTheme #js {:kind 1}}}
-        vscode-context-stub #js {:extensionUri "extension-uri"
-                                 :subscriptions #js []}
+                                         (test-util/wrap-spy on-did-change-configuration-spy)}}
         output-log [{:command/name "show-stdout" :output "first"}
                     {:command/name "show-result" :output "second"}]
         set-webview-html!-spy (spy/spy)
-        set-code-theme!-spy (spy/spy)
-        post-message-to-webview-spy (spy/spy)]
+        listen-for-page-loaded!-spy (spy/spy)]
     (with-redefs [util/vscode (atom vscode-stub)
-                  util/vscode-context (atom vscode-context-stub)
+                  util/vscode-context (atom #js {:extensionUri "extension-uri" :subscriptions #js []})
                   sut/current-output-destinations (constantly {:evalResults "output-sidebar"})
                   sut/output-sidebar-webview-view (atom nil)
+                  sut/output-sidebar-showing-output-log? (atom false)
                   output-log/!log (atom (logged (map #(vector "output-sidebar" %) output-log)))
                   input-host/enabled? (constantly false)
                   core/set-webview-html! (test-util/wrap-spy set-webview-html!-spy)
-                  core/set-code-theme! (test-util/wrap-spy set-code-theme!-spy)
-                  core/post-message-to-webview (test-util/wrap-spy post-message-to-webview-spy)]
-      (let [provider (sut/create-repl-output-sidebar-provider)]
-        (.resolveWebviewView ^js provider webview-view nil nil)
-        (.resolveWebviewView ^js provider webview-view nil nil)
-        (is (= output-log (sidebar-log)))
-        (is (= 2 (count (spy/calls set-webview-html!-spy))))
-        (is (= 2 (count (spy/calls set-code-theme!-spy))))
-        (is (= 4 (count (spy/calls post-message-to-webview-spy))))
-        (is (= :output-sidebar
-               (-> (spy/calls set-webview-html!-spy) first second :view-kind)))
-        (is (= ["first" "second" "first" "second"]
-               (map #(-> % second :output) (spy/calls post-message-to-webview-spy))))))))
+                  core/listen-for-page-loaded! (test-util/wrap-spy listen-for-page-loaded!-spy)]
+      (.resolveWebviewView ^js (sut/create-repl-output-sidebar-provider) webview-view nil nil)
+      (is (= [:output-sidebar]
+             (map (comp :view-kind second) (spy/calls set-webview-html!-spy)))
+          "Sets the output page")
+      (is (spy/called-once-with? listen-for-page-loaded!-spy webview-view "output-sidebar")
+          "Listens for the page to load, which gives it the sidebar's log")
+      (is (= output-log (sidebar-log))
+          "Keeps the log for that"))))
 
 (deftest apply-sidebar-help-or-output-log!-repl-input-test
   (let [webview-view #js {:webview #js {:cspSource "csp-source"}}
-        vscode-stub #js {:window #js {:activeColorTheme #js {:kind 1}}}
+        repl-input? (atom true)
+        output {:command/name "show-stdout" :output "from before"}
         set-webview-html!-spy (spy/spy)]
-    (with-redefs [util/vscode (atom vscode-stub)
-                  util/vscode-context (atom #js {})
-                  sut/current-output-destinations (constantly {:evalResults "terminal"})
-                  sut/output-sidebar-webview-view (atom webview-view)
-                  output-log/!log (atom (logged [["output-sidebar" {:command/name "show-stdout" :output "stale"}]]))
+    (with-redefs [sut/current-output-destinations (constantly {:evalResults "terminal"})
+                  output-log/!log (atom (logged [["output-sidebar" output]]))
                   sut/output-sidebar-showing-output-log? (atom false)
-                  input-host/enabled? (constantly true)
-                  core/set-webview-html! (test-util/wrap-spy set-webview-html!-spy)
-                  core/set-code-theme! (constantly nil)
-                  core/post-message-to-webview (constantly nil)]
+                  input-host/enabled? (fn [_view-id] @repl-input?)
+                  core/set-webview-html! (test-util/wrap-spy set-webview-html!-spy)]
       (sut/apply-sidebar-help-or-output-log! webview-view)
       (testing "shows the output page when the REPL Input is on, without the sidebar as destination"
         (is (= :output-sidebar (-> (spy/calls set-webview-html!-spy) first second :view-kind)))
         (is @sut/output-sidebar-showing-output-log?))
-      (testing "keeps no output log when the sidebar is not a destination"
-        (is (= [] (sidebar-log))))
+      (testing "keeps the output log while the page shows it"
+        (is (= [output] (sidebar-log))))
       (testing "titles the view REPL"
-        (is (= "REPL" (.-title webview-view)))))))
+        (is (= "REPL" (.-title webview-view))))
+      (reset! repl-input? false)
+      (sut/apply-sidebar-help-or-output-log! webview-view)
+      (testing "clears the output log when the help takes the output's place"
+        (is (re-find #"REPL Output" (.. ^js webview-view -webview -html)))
+        (is (= [] (sidebar-log)))))))
+
+(deftest end-evaluation-test
+  (let [posted (atom [])
+        destinations (atom {:evalResults "output-sidebar"})
+        ended (output-messages/evaluation-ended-message 7)]
+    (with-redefs [sut/current-output-destinations #(deref destinations)
+                  sut/output-sidebar-webview-view (atom "sidebar")
+                  sut/output-sidebar-showing-output-log? (atom true)
+                  output-log/!log (atom output-log/empty-log)
+                  core/post-message-to-webview (fn [host message] (swap! posted conj [host message]))]
+      (reset! destinations {:evalResults "terminal"})
+      (sut/end-evaluation 7)
+      (is (= [["sidebar" ended]] @posted)
+          "Tells the sidebar, also after it stopped being a destination while the evaluation ran")
+      (is (= [ended] (sidebar-log))
+          "Logs it, so a page that loads again ends the evaluation too")
+      (reset! sut/output-sidebar-showing-output-log? false)
+      (sut/end-evaluation 8)
+      (is (= [ended] (sidebar-log))
+          "Logs nothing while the sidebar shows its help"))))
 
 (deftest output-destinations-change-test
   (let [on-did-change-configuration-spy (spy/stub "configuration-subscription")
@@ -323,22 +338,19 @@
                           :onDidDispose (constantly "dispose-subscription")
                           :onDidChangeVisibility (constantly "visibility-subscription")}
         vscode-stub #js {:workspace #js {:onDidChangeConfiguration
-                                         (test-util/wrap-spy on-did-change-configuration-spy)}
-                         :window #js {:activeColorTheme #js {:kind 1}}}
+                                         (test-util/wrap-spy on-did-change-configuration-spy)}}
         destinations (atom {:evalResults "output-sidebar"})
         destinations-changed #js {:affectsConfiguration #(= "calva.outputDestinations" %)}
-        set-webview-html!-spy (spy/spy)
-        post-message-to-webview-spy (spy/spy)]
+        output {:command/name "show-stdout" :output "first"}
+        set-webview-html!-spy (spy/spy)]
     (with-redefs [util/vscode (atom vscode-stub)
                   util/vscode-context (atom #js {:extensionUri "extension-uri" :subscriptions #js []})
                   sut/current-output-destinations #(deref destinations)
                   sut/output-sidebar-webview-view (atom nil)
-                  output-log/!log (atom (logged [["output-sidebar" {:command/name "show-stdout" :output "first"}]]))
+                  output-log/!log (atom (logged [["output-sidebar" output]]))
                   sut/output-sidebar-showing-output-log? (atom false)
                   input-host/enabled? (constantly false)
-                  core/set-webview-html! (test-util/wrap-spy set-webview-html!-spy)
-                  core/set-code-theme! (constantly nil)
-                  core/post-message-to-webview (test-util/wrap-spy post-message-to-webview-spy)]
+                  core/set-webview-html! (test-util/wrap-spy set-webview-html!-spy)]
       (let [provider (sut/create-repl-output-sidebar-provider)
             on-change (ffirst (spy/calls on-did-change-configuration-spy))]
         (.resolveWebviewView ^js provider webview-view nil nil)
@@ -346,7 +358,7 @@
         (on-change destinations-changed)
         (testing "keeps the page and its output when the sidebar stays a destination"
           (is (= 1 (count (spy/calls set-webview-html!-spy))))
-          (is (= 1 (count (spy/calls post-message-to-webview-spy)))))
+          (is (= [output] (sidebar-log))))
         (reset! destinations {:evalResults "terminal"})
         (on-change destinations-changed)
         (testing "shows the help when the sidebar is no longer a destination"

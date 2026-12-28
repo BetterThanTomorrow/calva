@@ -105,3 +105,18 @@ describe('splitEditQueueForTextBatching', () => {
       .toEqual(expectLib.expect.arrayContaining(['item3']));
   });
 });
+
+describe('endOfText', () => {
+  it('is the start of the first line for an empty text', () => {
+    expectLib.expect(util.endOfText('')).toEqual({ line: 0, character: 0 });
+  });
+  it('is after the last character of the last line', () => {
+    expectLib.expect(util.endOfText('a\nbcd')).toEqual({ line: 1, character: 3 });
+  });
+  it('is the start of a new line after a line ending', () => {
+    expectLib.expect(util.endOfText('a\nbcd\n')).toEqual({ line: 2, character: 0 });
+  });
+  it('counts \\r\\n and a lone \\r as one line ending each', () => {
+    expectLib.expect(util.endOfText('a\r\n10%\r20%\nbc')).toEqual({ line: 3, character: 2 });
+  });
+});

@@ -7,6 +7,9 @@ import _ = require('lodash');
 import * as vscode from 'vscode';
 import * as pareditConfig from './paredit-config';
 import type * as lexer from './lexer';
+import { ownerOfCommentAt, skipIndentationOfComment } from './attached-comments';
+import { swapForms } from './swap-forms';
+import { commentBlockAt, dragCommentBlock, SiblingOf } from './drag-comment-block';
 
 type FormatterConfig = formatterConfig.FormatterConfig;
 type EditableDocument = model.EditableDocument;
@@ -263,7 +266,7 @@ function _forwardSexpRange(
     // Normalize our position by scooting to the beginning of the closest sexp
     cursor.forwardWhitespace();
 
-    if (cursor.forwardSexp(true, true)) {
+    if (cursor.forwardForm()) {
       if (goPastWhitespace) {
         cursor.forwardWhitespace();
       }
@@ -302,7 +305,7 @@ function _backwardSexpRange(
     }
     cursor.backwardWhitespace();
 
-    if (cursor.backwardSexp(true, true)) {
+    if (cursor.backwardForm()) {
       if (goPastWhitespace) {
         cursor.backwardWhitespace();
       }
@@ -313,8 +316,8 @@ function _backwardSexpRange(
   if (goUpSexp == GoUpSexpOption.Required || goUpSexp == GoUpSexpOption.WhenAtLimit) {
     cursor.backwardList();
     if (cursor.backwardUpList()) {
-      cursor.forwardSexp(true, true);
-      cursor.backwardSexp(true, true);
+      cursor.forwardForm();
+      cursor.backwardForm();
       if (goPastWhitespace) {
         cursor.backwardWhitespace();
       }
@@ -641,13 +644,7 @@ export function rangeToBackwardDownList(
   goPastWhitespace = false
 ): ModelEditRange {
   const cursor = doc.getTokenCursor(offset);
-  do {
-    cursor.backwardWhitespace();
-    if (cursor.getPrevToken().type === 'close') {
-      break;
-    }
-  } while (cursor.backwardSexp());
-  if (cursor.backwardDownList()) {
+  if (cursor.backwardDownListSkippingMeta()) {
     if (goPastWhitespace) {
       cursor.backwardWhitespace();
     }
@@ -969,7 +966,7 @@ function forwardSlurpSexpEdits(doc: EditableDocument, start: number): ModelEdit<
     const isFormEmpty = wsInsideCursor.getPrevToken().type === 'open';
     cursor.upList();
     const wsOutSideCursor = cursor.clone();
-    if (cursor.forwardSexp(true, true)) {
+    if (cursor.forwardForm()) {
       wsOutSideCursor.forwardWhitespace(false);
       const wsEndOffset = wsOutSideCursor.offsetStart;
       const newCloseOffset = cursor.offsetStart;
@@ -997,6 +994,20 @@ export async function forwardSlurpSexp(doc: EditableDocument, selections = doc.s
   return doc.model.edit(editsToApply, {});
 }
 
+/**
+ * Returns the range of a list's opening: the bracket, and any metadata, reader tags and `#_` before it.
+ * @param insideStart the offset right after the bracket
+ */
+function rangeOfListOpening(doc: EditableDocument, insideStart: number): ModelEditRange {
+  const cursor = doc.getTokenCursor(insideStart);
+  cursor.previous();
+  cursor.backwardToFormStart();
+  while (cursor.backwardThroughAnyIgnore()) {
+    // There can be several, like in `#_ #_ (a) b`
+  }
+  return [cursor.offsetStart, insideStart];
+}
+
 function backwardSlurpSexpEdits(doc: EditableDocument, start: number): ModelEdit<'changeRange'>[] {
   const cursor = doc.getTokenCursor(start);
   cursor.backwardList();
@@ -1005,8 +1016,8 @@ function backwardSlurpSexpEdits(doc: EditableDocument, start: number): ModelEdit
     return [];
   }
 
-  const openBracketOffset = cursor.clone().previous().offsetStart;
-  const open = tk.raw;
+  const [openStart, openEnd] = rangeOfListOpening(doc, cursor.offsetStart);
+  const open = doc.model.getText(openStart, openEnd);
 
   // Check if form is empty/whitespace-only and find close bracket position
   const insideCursor = cursor.clone();
@@ -1014,8 +1025,8 @@ function backwardSlurpSexpEdits(doc: EditableDocument, start: number): ModelEdit
   const isFormEmpty = insideCursor.getToken().type === 'close';
 
   // Navigate to previous sexp
-  cursor.previous();
-  cursor.backwardSexp(true, true);
+  cursor.set(doc.getTokenCursor(openStart));
+  cursor.backwardForm();
 
   // Check if there's an ignore marker (#_) before the sexp we just found
   // This ensures that slurping includes the ignore marker as part of the slurped form
@@ -1027,29 +1038,28 @@ function backwardSlurpSexpEdits(doc: EditableDocument, start: number): ModelEdit
   cursor.forwardWhitespace(false);
   const afterWhitespace = cursor.offsetStart;
 
-  if (openBracketOffset === afterWhitespace) {
+  if (openStart === afterWhitespace) {
     // No previous sexp at this level, try enclosing form
     return backwardSlurpSexpEdits(doc, prevSexpStart);
   }
 
-  if (isFormEmpty) {
-    // Empty form: remove whitespace + open bracket + internal whitespace, insert open at sexp start
+  // The end of the previous sexp, or of a comment after it
+  const prevEndCursor = doc.getTokenCursor(openStart);
+  prevEndCursor.backwardWhitespace(false);
+  const isAfterComment = prevEndCursor.getPrevToken().type === 'comment';
 
-    // Find end of previous sexp
-    const sexpEndCursor = cursor.clone();
-    sexpEndCursor.forwardSexp(true, true);
-    const prevSexpEnd = sexpEndCursor.offsetStart;
-
+  if (isFormEmpty && !isAfterComment) {
+    // Empty form: remove whitespace + opening + internal whitespace, insert the opening at sexp start
     const closeOffset = insideCursor.offsetStart;
 
     return [
-      new ModelEdit('changeRange', [prevSexpEnd, closeOffset, '']),
+      new ModelEdit('changeRange', [prevEndCursor.offsetStart, closeOffset, '']),
       new ModelEdit('changeRange', [prevSexpStart, prevSexpStart, open]),
     ];
   } else {
-    // Non-empty form: remove open bracket, insert at whitespace end (preserves one space)
+    // Remove the opening, insert it at whitespace end (preserves one space, and any comment)
     return [
-      new ModelEdit('changeRange', [openBracketOffset, openBracketOffset + open.length, '']),
+      new ModelEdit('changeRange', [openStart, openEnd, '']),
       new ModelEdit('changeRange', [afterWhitespace, afterWhitespace, open]),
     ];
   }
@@ -1066,7 +1076,7 @@ function forwardBarfSexpEdits(doc: EditableDocument, start: number): ModelEdit<'
   const cOldClose = cursor.clone();
   if (cursor.getToken().type == 'close') {
     const close = cursor.getToken().raw;
-    cursor.backwardSexp(true, true);
+    cursor.backwardForm();
     cursor.backwardWhitespace();
     const cBarfStart = cursor.clone();
     const barfedText = doc.model.getText(cBarfStart.offsetStart, cOldClose.offsetStart);
@@ -1099,20 +1109,18 @@ function backwardBarfSexpEdits(doc: EditableDocument, start: number): ModelEdit<
   cursor.backwardList();
   const tk = cursor.getPrevToken();
   if (tk.type == 'open') {
-    const cBarfStart = cursor.clone();
-    cursor.previous();
-    const cOpen = cursor.clone();
-    const open = cursor.getToken().raw;
-    cursor.next();
-    const insideStartOfList = cursor.clone();
-    cursor.forwardSexp(true, true);
+    const [openStart, openEnd] = rangeOfListOpening(doc, cursor.offsetStart);
+    const open = doc.model.getText(openStart, openEnd);
+    cursor.forwardForm();
     cursor.forwardWhitespace(false);
     const cBarfEnd = cursor.clone();
-    const barfedText = doc.model.getText(cBarfStart.offsetStart, cBarfEnd.offsetStart);
-    const insertText = barfedText + open;
+    const barfedText = doc.model.getText(openEnd, cBarfEnd.offsetStart);
+    // Without a space, a reader tag would become part of a symbol before it
+    const space = open !== tk.raw && /\S$/.test(barfedText) ? ' ' : '';
+    const insertText = barfedText + space + open;
     return [
-      new ModelEdit('changeRange', [cOpen.offsetStart, cBarfEnd.offsetStart, '']),
-      new ModelEdit('changeRange', [cOpen.offsetStart, cOpen.offsetStart, insertText]),
+      new ModelEdit('changeRange', [openStart, cBarfEnd.offsetStart, '']),
+      new ModelEdit('changeRange', [openStart, openStart, insertText]),
     ];
   } else {
     return [];
@@ -1844,7 +1852,7 @@ export async function raiseSexp(
   const isCaretTrailing = formEnd - start < start - formStart;
   const startCursor = doc.getTokenCursor(formStart);
   const endCursor = startCursor.clone();
-  if (endCursor.forwardSexp()) {
+  if (endCursor.forwardForm()) {
     const raised = doc.model.getText(startCursor.offsetStart, endCursor.offsetStart);
     startCursor.backwardList();
     endCursor.forwardList();
@@ -1913,22 +1921,23 @@ export async function transpose(
   newPosOffset: { fromLeft?: number; fromRight?: number } = {}
 ) {
   const cursor = doc.getTokenCursor(right);
+  cursor.backwardToFormStart();
   cursor.backwardWhitespace();
   if (cursor.getPrevToken().type == 'open') {
-    cursor.forwardSexp();
+    cursor.forwardForm();
   }
   cursor.forwardWhitespace();
   if (cursor.getToken().type == 'close') {
-    cursor.backwardSexp();
+    cursor.backwardForm();
   }
   if (cursor.getToken().type != 'close') {
     const rightStart = cursor.offsetStart;
-    if (cursor.forwardSexp()) {
+    if (cursor.forwardForm()) {
       const rightEnd = cursor.offsetStart;
-      cursor.backwardSexp();
+      cursor.backwardForm();
       cursor.backwardWhitespace();
       const leftEnd = cursor.offsetStart;
-      if (cursor.backwardSexp()) {
+      if (cursor.backwardForm()) {
         const leftStart = cursor.offsetStart,
           leftText = doc.model.getText(leftStart, leftEnd),
           rightText = doc.model.getText(rightStart, rightEnd);
@@ -2364,34 +2373,74 @@ export function currentSexpsRange(
   return currentSingleRange;
 }
 
+/**
+ * Drags the form at `cursorOffset`, or the form that owns the comment there, past its sibling,
+ * together with their comments. Does nothing when the comment wouldn't move with the form. A
+ * comment block that belongs to no form is dragged by itself.
+ */
+function dragSexpr(
+  doc: EditableDocument,
+  direction: 'backward' | 'forward',
+  cursorOffset: number,
+  config?: PareditConfig
+) {
+  const offset = skipIndentationOfComment(doc, cursorOffset);
+  const inPairs = isInPairsList(doc.getTokenCursor(offset), config);
+  const siblingOf: SiblingOf = (towards, range) =>
+    siblingSexpsRange(doc, towards, range, inPairs, config);
+  const block = commentBlockAt(doc, offset, siblingOf);
+  if (block) {
+    return dragCommentBlock(doc, direction, { range: block, offset }, siblingOf);
+  }
+  const owner = ownerOfCommentAt(doc, offset);
+  if (owner === null) {
+    return;
+  }
+  const formOffset = owner ?? offset;
+  const cursor = doc.getTokenCursor(formOffset);
+  const usePairs = isInPairsList(cursor, config);
+  const currentRange = currentSexpsRange(doc, cursor, formOffset, usePairs, config);
+  if (!currentRange) {
+    return;
+  }
+  const siblingRange = siblingSexpsRange(doc, direction, currentRange, usePairs, config);
+  if (!siblingRange) {
+    return;
+  }
+  const { edits, formStart, position } = swapForms(doc, currentRange, siblingRange, offset);
+  if (owner !== undefined && position === undefined) {
+    return;
+  }
+  return doc.model.edit(edits, {
+    selections: [new ModelEditSelection(position ?? formStart + offset - currentRange[0])],
+  });
+}
+
+function siblingSexpsRange(
+  doc: EditableDocument,
+  direction: 'backward' | 'forward',
+  [start, end]: [number, number],
+  usePairs: boolean,
+  config?: PareditConfig
+): [number, number] | undefined {
+  const cursor = doc.getTokenCursor(direction === 'backward' ? start : end);
+  if (direction === 'backward') {
+    cursor.backwardSexp();
+  } else {
+    cursor.forwardSexp();
+  }
+  const range = currentSexpsRange(doc, cursor, cursor.offsetStart, usePairs, config);
+  const isBeside = direction === 'backward' ? range?.[1] <= start : end <= range?.[0];
+  return isBeside && range[0] < range[1] ? range : undefined;
+}
+
 export async function dragSexprBackward(
   doc: EditableDocument,
   left = doc.selections[0].anchor,
   right = doc.selections[0].active,
   config?: PareditConfig
 ) {
-  const cursor = doc.getTokenCursor(right);
-  const usePairs = isInPairsList(cursor, config);
-  const currentRange = currentSexpsRange(doc, cursor, right, usePairs, config);
-  if (!currentRange) {
-    return;
-  }
-  const newPosOffset = right - currentRange[0];
-  const backCursor = doc.getTokenCursor(currentRange[0]);
-  backCursor.backwardSexp();
-  const backRange = currentSexpsRange(doc, backCursor, backCursor.offsetStart, usePairs, config);
-  if (backRange[0] !== currentRange[0]) {
-    // there is a sexp to the left
-    const leftText = doc.model.getText(backRange[0], backRange[1]);
-    const currentText = doc.model.getText(currentRange[0], currentRange[1]);
-    return doc.model.edit(
-      [
-        new ModelEdit('changeRange', [currentRange[0], currentRange[1], leftText]),
-        new ModelEdit('changeRange', [backRange[0], backRange[1], currentText]),
-      ],
-      { selections: [new ModelEditSelection(backRange[0] + newPosOffset)] }
-    );
-  }
+  return dragSexpr(doc, 'backward', right, config);
 }
 
 export async function dragSexprForward(
@@ -2400,40 +2449,7 @@ export async function dragSexprForward(
   right = doc.selections[0].active,
   config?: PareditConfig
 ) {
-  const cursor = doc.getTokenCursor(right);
-  const usePairs = isInPairsList(cursor, config);
-  const currentRange = currentSexpsRange(doc, cursor, right, usePairs, config);
-  if (!currentRange) {
-    return;
-  }
-  const newPosOffset = currentRange[1] - right;
-  const forwardCursor = doc.getTokenCursor(currentRange[1]);
-  forwardCursor.forwardSexp();
-  const forwardRange = currentSexpsRange(
-    doc,
-    forwardCursor,
-    forwardCursor.offsetStart,
-    usePairs,
-    config
-  );
-  if (forwardRange[0] !== currentRange[0]) {
-    // there is a sexp to the right
-    const rightText = doc.model.getText(forwardRange[0], forwardRange[1]);
-    const currentText = doc.model.getText(currentRange[0], currentRange[1]);
-    return doc.model.edit(
-      [
-        new ModelEdit('changeRange', [forwardRange[0], forwardRange[1], currentText]),
-        new ModelEdit('changeRange', [currentRange[0], currentRange[1], rightText]),
-      ],
-      {
-        selections: [
-          new ModelEditSelection(
-            currentRange[1] + (forwardRange[1] - currentRange[1]) - newPosOffset
-          ),
-        ],
-      }
-    );
-  }
+  return dragSexpr(doc, 'forward', right, config);
 }
 
 export type WhitespaceInfo = {
@@ -2487,6 +2503,7 @@ export async function dragSexprBackwardUp(doc: EditableDocument, p = doc.selecti
   const cursor = doc.getTokenCursor(p);
   const currentRange = cursor.rangeForCurrentForm(p);
   if (cursor.backwardList() && cursor.backwardUpList()) {
+    cursor.backwardToFormStart();
     const listStart = cursor.offsetStart;
     const newPosOffset = p - currentRange[0];
     const newCursorPos = listStart + newPosOffset;
@@ -2528,33 +2545,27 @@ export async function dragSexprForwardDown(doc: EditableDocument, p = doc.select
   const currentRange = doc.getTokenCursor(p).rangeForCurrentForm(p);
   const newPosOffset = p - currentRange[0];
   const cursor = doc.getTokenCursor(currentRange[0]);
-  while (cursor.forwardSexp()) {
-    cursor.forwardWhitespace();
-    const token = cursor.getToken();
-    if (token.type === 'open') {
-      const listStart = cursor.offsetStart;
-      const deleteLength = wsInfo.rightWsRange[1] - currentRange[0];
-      const insertStart = listStart + token.raw.length;
-      const newCursorPos = insertStart - deleteLength + newPosOffset;
-      const insertText =
-        doc.model.getText(...currentRange) + (wsInfo.rightWsHasNewline ? '\n' : ' ');
-      return doc.model.edit(
-        [
-          new ModelEdit('insertString', [
-            insertStart,
-            insertText,
-            [p, p],
-            [newCursorPos, newCursorPos],
-          ]),
-          new ModelEdit('deleteRange', [currentRange[0], deleteLength]),
-        ],
-        {
-          selections: [new ModelEditSelection(newCursorPos)],
-          skipFormat: false,
-          undoStopBefore: true,
-        }
-      );
-    }
+  if (cursor.forwardForm() && cursor.downListSkippingMeta()) {
+    const deleteLength = wsInfo.rightWsRange[1] - currentRange[0];
+    const insertStart = cursor.offsetStart;
+    const newCursorPos = insertStart - deleteLength + newPosOffset;
+    const insertText = doc.model.getText(...currentRange) + (wsInfo.rightWsHasNewline ? '\n' : ' ');
+    return doc.model.edit(
+      [
+        new ModelEdit('insertString', [
+          insertStart,
+          insertText,
+          [p, p],
+          [newCursorPos, newCursorPos],
+        ]),
+        new ModelEdit('deleteRange', [currentRange[0], deleteLength]),
+      ],
+      {
+        selections: [new ModelEditSelection(newCursorPos)],
+        skipFormat: false,
+        undoStopBefore: true,
+      }
+    );
   }
 }
 
@@ -2593,39 +2604,46 @@ export async function dragSexprBackwardDown(doc: EditableDocument, p = doc.selec
   const wsInfo = collectWhitespaceInfo(doc, p);
   const currentRange = doc.getTokenCursor(p).rangeForCurrentForm(p);
   const newPosOffset = p - currentRange[0];
-  const cursor = doc.getTokenCursor(currentRange[1]);
-  while (cursor.backwardSexp()) {
+  const cursor = doc.getTokenCursor(currentRange[0]);
+  if (cursor.backwardDownListSkippingMeta()) {
+    const insertStart = cursor.offsetStart;
     cursor.backwardWhitespace();
-    const token = cursor.getPrevToken();
-    if (token.type === 'close') {
-      cursor.previous();
-      const listEnd = cursor.offsetStart;
-      cursor.backwardWhitespace();
-      const siblingWsInfo = collectWhitespaceInfo(doc, cursor.offsetStart);
-      const deleteLength = currentRange[1] - wsInfo.leftWsRange[0];
-      const insertStart = listEnd;
-      const newCursorPos = insertStart + newPosOffset + 1;
-      let insertText = doc.model.getText(...currentRange);
-      insertText = (siblingWsInfo.leftWsHasNewline ? '\n' : ' ') + insertText;
-      return doc.model.edit(
-        [
-          new ModelEdit('deleteRange', [wsInfo.leftWsRange[0], deleteLength]),
-          new ModelEdit('insertString', [
-            insertStart,
-            insertText,
-            [p, p],
-            [newCursorPos, newCursorPos],
-          ]),
-        ],
-        {
-          selections: [new ModelEditSelection(newCursorPos)],
-          skipFormat: false,
-          undoStopBefore: true,
-        }
-      );
-      break;
-    }
+    const siblingWsInfo = collectWhitespaceInfo(doc, cursor.offsetStart);
+    const deleteLength = currentRange[1] - wsInfo.leftWsRange[0];
+    const newCursorPos = insertStart + newPosOffset + 1;
+    let insertText = doc.model.getText(...currentRange);
+    insertText = (siblingWsInfo.leftWsHasNewline ? '\n' : ' ') + insertText;
+    return doc.model.edit(
+      [
+        new ModelEdit('deleteRange', [wsInfo.leftWsRange[0], deleteLength]),
+        new ModelEdit('insertString', [
+          insertStart,
+          insertText,
+          [p, p],
+          [newCursorPos, newCursorPos],
+        ]),
+      ],
+      {
+        selections: [new ModelEditSelection(newCursorPos)],
+        skipFormat: false,
+        undoStopBefore: true,
+      }
+    );
   }
+}
+
+/**
+ * Moves the cursor past what has to be commented out together: the next form with its metadata, or
+ * the metadata alone when the form begins on a line below.
+ * @returns true if the cursor was moved, false otherwise.
+ */
+export function forwardFormOrMetadataAbove(cursor: LispTokenCursor): boolean {
+  const formCursor = cursor.clone();
+  while (formCursor.tokenBeginsMetadata() && formCursor.forwardSexp()) {
+    formCursor.forwardWhitespace();
+  }
+  const isFormBelow = formCursor.line !== cursor.line;
+  return cursor.forwardSexp(true, !isFormBelow, true);
 }
 
 /**
@@ -2667,7 +2685,7 @@ export function _semiColonWouldBreakStructureWhere(
     }
 
     const offsetBeforeMoving = probeCursor.offsetStart;
-    const moved = probeCursor.forwardSexp(true, true, true);
+    const moved = forwardFormOrMetadataAbove(probeCursor);
     if (probeCursor.line !== startCursor.line) {
       return offsetBeforeMoving; // the sexp in front ends on a different line
     }
@@ -2907,8 +2925,9 @@ export async function toggleIgnoreForm(
     const cursor = doc.getTokenCursor(cursorOffset);
     if (cursor.backwardList()) {
       cursor.backwardUpList();
-      const start = cursor.offsetStart;
       const endCursor = cursor.clone();
+      cursor.backwardToFormStart();
+      const start = cursor.offsetStart;
       if (endCursor.forwardSexp()) {
         formRange = [start, endCursor.offsetStart];
       }

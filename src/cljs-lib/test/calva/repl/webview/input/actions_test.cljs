@@ -94,11 +94,15 @@
              (sut/handle-action (assoc db :repl-input/version 3) [:repl-input/ax.edit edit]))))))
 
 (deftest set-command-keys-test
-  (testing "keeps the command keys in comparable form and hands them to the editor"
-    (let [{:uf/keys [db fxs]} (sut/handle-action {:repl-input/id "output-view"}
-                                                 [:repl-input/ax.set-command-keys {:keys #{"shift+cmd+7"} :chords #{}}])]
-      (is (= {:keys #{"shift+meta+7"} :chords #{}} (:repl-input/command-keys db)))
-      (is (= [[:repl-input/fx.set-command-keys {:keys #{"shift+meta+7"} :chords #{}}]] fxs)))))
+  (testing "keeps the command keys in comparable form, and hands them to the editor and the page's chords"
+    (let [command-keys {:keys #{"shift+meta+7" "ctrl+alt+c"} :chords #{"ctrl+alt+c"}}
+          {:uf/keys [db fxs]} (sut/handle-action {:repl-input/id "output-view"}
+                                                 [:repl-input/ax.set-command-keys {:keys #{"shift+cmd+7" "ctrl+alt+c"}
+                                                                                   :chords #{"Alt+Ctrl+c"}}])]
+      (is (= command-keys (:repl-input/command-keys db)))
+      (is (= [[:repl-input/fx.set-command-keys command-keys]
+              [:chords/fx.set-chord-starts :repl-input #{"ctrl+alt+c"}]]
+             fxs)))))
 
 (deftest set-brackets-test
   (let [db {:repl-input/id "output-view" :repl-input/version 2}

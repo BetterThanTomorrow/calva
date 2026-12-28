@@ -56,10 +56,12 @@
 
 (defn push []
   (println "Pushing")
-  (throw-if-error (shell/sh "git" "push" "--follow-tags")))
+  ;; --atomic keeps the tag from being pushed, and starting the release, when dev is rejected
+  (throw-if-error (shell/sh "git" "push" "--atomic" "--follow-tags")))
 
 (defn git-status []
   (println "Checking git status")
+  (throw-if-error (shell/sh "git" "fetch"))
   (let [result (throw-if-error (shell/sh "git" "status"))
         out (:out result)
         [_ branch] (re-find #"^On branch (\S+)\n" out)

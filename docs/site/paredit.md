@@ -171,6 +171,14 @@ And like so (wait for it):
 
 ![](images/paredit/drag-pairs-in-maps.gif)
 
+#### Forms with line comments
+
+Drag forward/backward moves a form together with the comments that belong to it. Where “belong” is a best effort guess that includes comments on the same line, immediately preceding and succeeding lines, and “result” comments, such as `;=> ...`.
+
+With the cursor in one of these comments, drag moves the form and its comments.
+
+With the cursor in a comment that belongs to no form, for instance one with blank lines around it, the comment block is dragged as if it was an S-expression/form.
+
 ## Toggle Comment Behavior
 
 The **Toggle Comment** command (`ctrl+/` / `cmd+/`) behavior when there is no text selected and the cursor is not in a line comment is controlled by the `calva.paredit.toggleCommentBehavior` setting:

@@ -9,6 +9,11 @@ function tokenIsWhiteSpace(token: Token) {
   return token.type === 'eol' || token.type == 'ws';
 }
 
+/** Metadata begins with `^`, or with `#^` in older code. It can be quoted, like in `~'^String s`. */
+function beginsMetadata({ type, raw }: Token): boolean {
+  return ['open', 'id', 'kw'].includes(type) && /^['`~@#?\s]*\^/.test(raw);
+}
+
 /**
  * A mutable cursor into the token stream.
  */
@@ -143,10 +148,10 @@ function _rangesForSexpsInList(
     const start = useRowCol ? cursor.rowCol : cursor.offsetStart;
     if (cursor.getToken().type === 'ignore') {
       ignoreCounter++;
-      cursor.forwardSexp();
+      cursor.next();
       continue;
     }
-    if (cursor.forwardSexp()) {
+    if (cursor.forwardForm()) {
       if (ignoreCounter === 0) {
         const end = useRowCol ? cursor.rowCol : cursor.offsetStart;
         ranges.push([start, end]);
@@ -171,11 +176,11 @@ export class LispTokenCursor extends TokenCursor {
   }
 
   tokenBeginsMetadata(): boolean {
-    return this.getToken().raw.startsWith('^');
+    return beginsMetadata(this.getToken());
   }
 
   prevTokenBeginsMetadata(): boolean {
-    return this.getPrevToken().raw.startsWith('^');
+    return beginsMetadata(this.getPrevToken());
   }
   /**
    * Moves this token past any whitespace or comment.
@@ -243,14 +248,15 @@ export class LispTokenCursor extends TokenCursor {
   forwardSexp(skipComments = true, skipMetadata = false, skipIgnoredForms = false): boolean {
     // TODO: Consider using a proper bracket stack
     const stack = [];
-    let isMetadata = false;
     this.forwardWhitespace(skipComments);
     if (this.getToken().type === 'close') {
       return false;
     }
-    isMetadata = this.tokenBeginsMetadata();
     while (!this.atEnd()) {
       this.forwardWhitespace(skipComments);
+      if (skipMetadata && stack.length <= 0 && this.tokenBeginsMetadata()) {
+        return this.forwardMetadataAndForm(skipComments);
+      }
       const token = this.getToken();
       switch (token.type) {
         case 'comment':
@@ -262,9 +268,9 @@ export class LispTokenCursor extends TokenCursor {
           this.next();
           break;
         case 'ignore':
-          // Always include the ignored form as part of this sexp
+          // Always include the ignored form, with its metadata, as part of this sexp
           this.next();
-          this.forwardSexp(skipComments, skipMetadata, skipIgnoredForms);
+          this.forwardSexp(skipComments, true, skipIgnoredForms);
           if (skipIgnoredForms) {
             // Continue to next sexp when skipping ignored forms
             break;
@@ -279,13 +285,9 @@ export class LispTokenCursor extends TokenCursor {
         case 'kw':
         case 'junk':
         case 'str-inside':
-          if (skipMetadata && this.getToken().raw.startsWith('^')) {
-            this.next();
-          } else {
-            this.next();
-            if (stack.length <= 0) {
-              return true;
-            }
+          this.next();
+          if (stack.length <= 0) {
+            return true;
           }
           break;
         case 'close': {
@@ -297,9 +299,6 @@ export class LispTokenCursor extends TokenCursor {
               break;
             }
           }
-          if (skipMetadata && isMetadata) {
-            this.forwardSexp(skipComments, skipMetadata);
-          }
           if (stack.length <= 0) {
             return true;
           }
@@ -307,7 +306,6 @@ export class LispTokenCursor extends TokenCursor {
         }
         case 'open':
           stack.push(token.raw);
-          isMetadata = this.tokenBeginsMetadata();
           this.next();
           break;
         default:
@@ -315,6 +313,21 @@ export class LispTokenCursor extends TokenCursor {
           break;
       }
     }
+  }
+
+  /**
+   * Moves this cursor, standing at metadata, past the metadata and the form it belongs to. When there
+   * is no whole form after the metadata, like in unbalanced code, the cursor stops after the metadata.
+   */
+  private forwardMetadataAndForm(skipComments: boolean): boolean {
+    if (!this.forwardSexp(skipComments)) {
+      return false;
+    }
+    const formCursor = this.clone();
+    if (formCursor.forwardSexp(skipComments, true, true)) {
+      this.set(formCursor);
+    }
+    return true;
   }
 
   /**
@@ -345,19 +358,7 @@ export class LispTokenCursor extends TokenCursor {
         case 'prompt':
         case 'str-inside': {
           this.previous();
-          if (skipReaders) {
-            this.backwardThroughAnyReader();
-          }
-          if (skipMetadata) {
-            const metaCursor = this.clone();
-            metaCursor.backwardSexp(true, false, false);
-            if (metaCursor.tokenBeginsMetadata()) {
-              this.backwardSexp(skipComments, skipMetadata, skipReaders);
-            }
-          }
-          if (skipReaders) {
-            this.backwardThroughAnyReader();
-          }
+          this.backwardToFormStart(skipComments, skipMetadata, skipReaders);
           if (stack.length <= 0) {
             return true;
           }
@@ -376,19 +377,7 @@ export class LispTokenCursor extends TokenCursor {
             }
           }
           this.previous();
-          if (skipReaders) {
-            this.backwardThroughAnyReader();
-          }
-          if (skipMetadata) {
-            const metaCursor = this.clone();
-            metaCursor.backwardSexp(true, false, false);
-            if (metaCursor.tokenBeginsMetadata()) {
-              this.backwardSexp(skipComments, skipMetadata, skipReaders);
-            }
-          }
-          if (skipReaders) {
-            this.backwardThroughAnyReader();
-          }
+          this.backwardToFormStart(skipComments, skipMetadata, skipReaders);
           if (stack.length <= 0) {
             return true;
           }
@@ -398,6 +387,40 @@ export class LispTokenCursor extends TokenCursor {
           this.previous();
           break;
       }
+    }
+  }
+
+  /**
+   * Moves this cursor forward past the next form, including the form's metadata and reader tags.
+   * @returns true if the cursor was moved, false otherwise.
+   */
+  forwardForm(): boolean {
+    return this.forwardSexp(true, true);
+  }
+
+  /**
+   * Moves this cursor back to where the previous form begins, before any metadata and reader tags.
+   * @returns true if the cursor was moved, false otherwise.
+   */
+  backwardForm(): boolean {
+    return this.backwardSexp(true, true);
+  }
+
+  /** True if what ends before this cursor is metadata, for the form after the cursor. */
+  prevSexpIsMetadata(): boolean {
+    const cursor = this.clone();
+    return cursor.backwardSexp(true, false, false) && cursor.tokenBeginsMetadata();
+  }
+
+  /**
+   * Moves this cursor, standing at a form, to where the form begins with its metadata and reader tags.
+   */
+  backwardToFormStart(skipComments = true, skipMetadata = true, skipReaders = true) {
+    if (skipReaders) {
+      this.backwardThroughAnyReader();
+    }
+    if (skipMetadata && this.prevSexpIsMetadata()) {
+      this.backwardSexp(skipComments, skipMetadata, skipReaders);
     }
   }
 
@@ -422,11 +445,12 @@ export class LispTokenCursor extends TokenCursor {
   }
 
   /**
-   * Moves this cursor past the previous non-ws token, if it is an `ignore` token.
-   * Otherwise, this cursor is left unaffected.
+   * Moves this cursor, standing at an ignored form, to before the `#_` and any metadata and reader
+   * tags of the form. When the form isn't ignored, this cursor is left unaffected.
    */
   backwardThroughAnyIgnore() {
     const cursor = this.clone();
+    cursor.backwardToFormStart();
     cursor.backwardWhitespace();
     if (cursor.getPrevToken().type === 'ignore') {
       cursor.previous();
@@ -593,6 +617,24 @@ export class LispTokenCursor extends TokenCursor {
   }
 
   /**
+   * If possible, moves this cursor back past forms and metadata to the nearest list before it, and in
+   * past the list's close-paren, and returns true.
+   * If there is no such list, returns false and does not move the cursor.
+   */
+  backwardDownListSkippingMeta(): boolean {
+    const cursor = this.clone();
+    do {
+      cursor.backwardWhitespace();
+      if (cursor.getPrevToken().type === 'close' && !cursor.prevSexpIsMetadata()) {
+        cursor.previous();
+        this.set(cursor);
+        return true;
+      }
+    } while (cursor.backwardForm());
+    return false;
+  }
+
+  /**
    * If possible, moves this cursor forwards past any whitespace, and then past the immediately following close-paren and returns true.
    * If the source does not match this, returns false and does not move the cursor.
    */
@@ -725,7 +767,7 @@ export class LispTokenCursor extends TokenCursor {
         cursor.forwardWhitespace();
         const formStart = cursor.offsetStart;
         const tokenTypeAtFormStart = cursor.getToken().type;
-        if (cursor.forwardSexp(true, true)) {
+        if (cursor.forwardForm()) {
           afterCurrentFormOffset = cursor.offsetStart;
           // When cursor is directly at a #_ ignore marker, return early with the
           // correct range. The normal backwardSexp from afterCurrentFormOffset
@@ -807,9 +849,23 @@ export class LispTokenCursor extends TokenCursor {
       return undefined; // 8.
     }
 
-    const currentFormCursor = this.doc.getTokenCursor(afterCurrentFormOffset);
-    currentFormCursor.backwardSexp(true, true);
-    return [currentFormCursor.offsetStart, afterCurrentFormOffset];
+    return this.doc.getTokenCursor(afterCurrentFormOffset).rangeOfPreviousForm();
+  }
+
+  /**
+   * Returns the range of the form that ends at this cursor. When metadata ends there, it is the range
+   * of the form that the metadata belongs to, including the `#_` if that form is ignored.
+   */
+  private rangeOfPreviousForm(): [number, number] {
+    const startCursor = this.clone();
+    const endCursor = this.clone();
+    startCursor.backwardForm();
+    if (this.prevSexpIsMetadata()) {
+      endCursor.set(startCursor);
+      endCursor.forwardForm();
+      startCursor.backwardThroughAnyIgnore();
+    }
+    return [startCursor.offsetStart, endCursor.offsetStart];
   }
 
   rangeForDefun(
@@ -845,7 +901,7 @@ export class LispTokenCursor extends TokenCursor {
       } else {
         const end = cursor.offsetStart;
         const sc = cursor.clone();
-        sc.backwardSexp(true, true);
+        sc.backwardForm();
         lastCandidateRange = [sc.offsetStart, end];
       }
     }
@@ -855,8 +911,10 @@ export class LispTokenCursor extends TokenCursor {
   rangesForTopLevelForms(): [number, number][] {
     const cursor = new LispTokenCursor(this.doc, 0, 0);
     const ranges: [number, number][] = [];
-    while (cursor.forwardSexp()) {
-      const end = cursor.offsetStart;
+    let end = -1;
+    // In unbalanced code, stepping back and forward again can end before the end of the form
+    while (cursor.forwardSexp() && cursor.offsetStart > end) {
+      end = cursor.offsetStart;
       cursor.backwardSexp();
       ranges.push([cursor.offsetStart, end]);
       cursor.forwardSexp();

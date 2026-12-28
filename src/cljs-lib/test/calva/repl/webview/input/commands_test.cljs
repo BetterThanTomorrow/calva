@@ -29,10 +29,10 @@
     (mac-keydown cm-key)))
 
 (defn- left-to-vscode
-  "The keydowns of the keymap that the REPL Input leaves to VS Code with `keys` in its cancel list."
+  "The keydowns of the keymap that the REPL Input leaves to VS Code with `keys` as its command keys."
   [keys]
-  (let [command-keys (input-keys/command-keys {:keys keys :chords #{}})]
-    (set (filter #(:cancel? (input-keys/keydown command-keys false %)) mac-keydowns))))
+  (let [command-keys (input-keys/command-keys {:keys keys})]
+    (set (filter #(input-keys/command-key? command-keys %) mac-keydowns))))
 
 (defn- binds?
   [k]

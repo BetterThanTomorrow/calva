@@ -13,7 +13,11 @@ import * as cider from '../nrepl/cider';
 import * as evaluatedCode from './evaluated-code';
 import * as errorOutput from './error-output';
 import * as infoLine from './info-line';
-import { isWebviewOutputDestination } from './output-destinations';
+import {
+  destinationSupportsAnsi,
+  isWebviewOutputDestination,
+  messageForDestination,
+} from './output-destinations';
 
 export { nextEvaluationId } from './info-line';
 
@@ -315,10 +319,6 @@ function asClojureLineComments(message: string) {
   return message.replace(/\n(?!$)/g, '\n; ');
 }
 
-function destinationSupportsAnsi(destination: string) {
-  return destination === 'terminal';
-}
-
 function messageContainsAnsi(message: string) {
   return ansiRegex().test(message);
 }
@@ -424,11 +424,12 @@ function emitClojureMessage(
 
 function writeClojure(
   options: AppendOptions & AppendClojureOptions,
-  message: string,
+  rawMessage: string,
   didLastTerminateLine: boolean,
   after?: AfterAppendCallback
 ) {
   const destination = options.destination;
+  const message = messageForDestination(destination, rawMessage);
   if (isFilePathDestination(destination)) {
     const printerOptions = { ...printer.prettyPrintingOptions(), 'color?': false };
     const prettyMessage = printer.prettyPrint(message, printerOptions)?.value || message;

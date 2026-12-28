@@ -38,10 +38,7 @@ const shutdownFallbackClientIfNeeded = async (clients: defs.LspClientStore) => {
 
   if (non_project_folders.length === 0 && !contains_external_files) {
     console.log('Shutting down fallback lsp client');
-    void clients
-      .get(api.FALLBACK_CLIENT_ID)
-      ?.client.stop()
-      .catch((err) => console.error('Failed to stop fallback client', err));
+    void commands.stopClient(clients, api.FALLBACK_CLIENT_ID);
   }
 };
 
@@ -299,13 +296,13 @@ export const createClientProvider = (params: CreateClientProviderParams) => {
         // Provision new LSP clients when workspaces folders are added, and shutdown clients when folders are removed
         vscode.workspace.onDidChangeWorkspaceFolders((event) => {
           event.removed.forEach((folder) => {
-            clients.forEach((client, dir) => {
+            clients.forEach((_client, dir) => {
               const relative = path.relative(folder.uri.path, dir);
               if ((relative && !relative.includes('../')) || dir === folder.uri.path) {
                 console.log(
                   `Shutting down the LSP client at ${dir} as it belongs to a removed workspace`
                 );
-                void client.client.stop().catch((err) => console.error(err));
+                void commands.stopClient(clients, dir);
               }
             });
           });
@@ -355,7 +352,9 @@ export const createClientProvider = (params: CreateClientProviderParams) => {
      */
     shutdown: async () => {
       status_bar_item.dispose();
-      await Promise.allSettled(Array.from(clients.values()).map((client) => client.client.stop()));
+      await Promise.allSettled(
+        Array.from(clients.keys()).map((id) => commands.stopClient(clients, id))
+      );
     },
   };
 };

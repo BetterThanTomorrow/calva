@@ -1,6 +1,6 @@
 (ns calva.repl.webview.input.keys
-  "Which keydowns in the REPL Input to leave to VS Code, matched against the keys VS Code binds Calva's
-   commands to."
+  "Which keydowns in an Output view's page to leave to VS Code, matched against the keys of its keybindings:
+   the REPL Input's and printed code's single keys that run Calva's commands, and the keys of chords."
   (:require
    [clojure.string :as string]))
 
@@ -42,15 +42,24 @@
 (def ^:private modifier-key?
   #{"Control" "Shift" "Alt" "Meta" "AltGraph" "CapsLock" "Fn" "OS"})
 
+(defn- other-character?
+  "True when a key can type another character than the one on it: with Alt held, or on a keyboard layout
+   where it types no ASCII letter."
+  [{:keys [key alt?]}]
+  (or alt?
+      (not (re-matches #"[a-zA-Z]" key))))
+
 (defn- event-key-ids
   "The ids a keydown `event` can have in VS Code's keybindings: by the key's name, by the character it
-   types, and by its scan code. With Ctrl, Alt or Cmd held, also by its place on a US keyboard."
-  [{:keys [key code ctrl? shift? alt? meta?]}]
-  (let [modifiers (cond-> #{}
-                    ctrl? (conj "ctrl")
-                    shift? (conj "shift")
-                    alt? (conj "alt")
-                    meta? (conj "meta"))]
+   types, and by its scan code. With Ctrl, Alt or Cmd held, also by its place on a US keyboard, when it can
+   type another character than the one on it."
+  [{:keys [key code ctrl? shift? alt? meta?] :as event}]
+  (let [command-modifiers (cond-> #{}
+                            ctrl? (conj "ctrl")
+                            alt? (conj "alt")
+                            meta? (conj "meta"))
+        modifiers (cond-> command-modifiers
+                    shift? (conj "shift"))]
     (into #{}
           (comp (remove nil?)
                 (map #(id-of modifiers %)))
@@ -58,22 +67,54 @@
            (when (re-matches #"F\d+" key) (string/lower-case key))
            (when (= 1 (count key)) (string/lower-case key))
            (when (seq code) (str "[" (string/lower-case code) "]"))
-           (when (or ctrl? alt? meta?) (us-key code))])))
+           (when (and (seq command-modifiers)
+                      (other-character? event))
+             (us-key code))])))
 
-(defn keydown
-  "Returns `{:cancel? :pending-chord?}` for a keydown `event` in the REPL Input. `:cancel?` when the key
-   is left to VS Code: one of `command-keys`, or of their `:completion-list-keys` while the `event` comes
-   with the completion list open, or the key after a chord's first key. `:pending-chord?` when VS Code
-   waits for the rest of a chord after this key."
-  [{:keys [keys chords completion-list-keys]} pending-chord? {:keys [key composing? completion-list?] :as event}]
+(defn keydown-event
+  "Returns the DOM's keydown `event` as data."
+  [^js event]
+  {:key (.-key event)
+   :code (.-code event)
+   :ctrl? (.-ctrlKey event)
+   :shift? (.-shiftKey event)
+   :alt? (.-altKey event)
+   :meta? (.-metaKey event)
+   :composing? (.-isComposing event)
+   :at (.-timeStamp event)})
+
+(defn- passed-over?
+  "True for keydowns that aren't keys of a keybinding: of a modifier alone, and while composing."
+  [{:keys [key composing?]}]
+  (or composing?
+      (contains? modifier-key? key)))
+
+(defn command-key?
+  "True when the editor leaves a keydown `event` to VS Code: one of its command keys `keys`, or of their
+   `completion-list-keys` while the `event` comes with the completion list open."
+  [{:keys [keys completion-list-keys]} {:keys [completion-list?] :as event}]
+  (and (not (passed-over? event))
+       (boolean (some (if completion-list? completion-list-keys keys) (event-key-ids event)))))
+
+(def ^:private chord-timeout
+  "How many milliseconds VS Code waits for the next key of a chord."
+  5000)
+
+(defn chord-keydown
+  "Returns `{:cancel? :chord-since}` for a keydown `event`. `:cancel?` when it is a key of a chord: one of the
+   `chord-starts`, or the next key within five seconds. `:chord-since` is when the chord that waits for its
+   next key after this one started, or nil."
+  [chord-starts chord-since {:keys [at] :as event}]
   (cond
-    (or composing? (modifier-key? key))
-    {:cancel? false :pending-chord? pending-chord?}
+    (passed-over? event)
+    {:cancel? false :chord-since chord-since}
 
-    pending-chord?
-    {:cancel? true :pending-chord? false}
+    (and chord-since
+         (< (- at chord-since) chord-timeout))
+    {:cancel? true :chord-since nil}
+
+    (some #(contains? chord-starts %) (event-key-ids event))
+    {:cancel? true :chord-since at}
 
     :else
-    (let [ids (event-key-ids event)]
-      {:cancel? (boolean (some (if completion-list? completion-list-keys keys) ids))
-       :pending-chord? (boolean (some chords ids))})))
+    {:cancel? false :chord-since nil}))

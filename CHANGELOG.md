@@ -4,6 +4,20 @@ Changes to Calva.
 
 ## [Unreleased]
 
+## [2.0.615] - 2026-12-28
+
+- [Drag Sexp Backward/Forward moves a form together with the comments that belong to it](https://github.com/BetterThanTomorrow/calva/issues/3073)
+- Fix: [Stopping clojure-lsp during startup leaves the server running](https://github.com/BetterThanTomorrow/calva/issues/3361)
+- Bump deps-clj to v1.12.8.1691
+- Bump posthtml-parser to 0.13.2
+- Fix: The REPL window sometimes opens by itself when jacking in or connecting
+- Fix: [New output view has raw color codes in matcher-combinators output](https://github.com/BetterThanTomorrow/calva/issues/3357)
+- Fix: [The Output View loses its output when it is moved to another window](https://github.com/BetterThanTomorrow/calva/issues/3343)
+- Fix: [`cmd+k cmd+m` with the focus in an Output view also minimizes the window](https://github.com/BetterThanTomorrow/calva/issues/3341)
+- Fix: [Weird behavior when clicking and folding long outputs in the REPL output view](https://github.com/BetterThanTomorrow/calva/issues/3349)
+- Fix: Structural editor sometimes wrongly navigates metadata, tags and ignores, and can delete code
+- Fix: Potential hangs and code duplication opening and saving notebooks
+
 ## [2.0.614] - 2026-12-08
 
 - Fix: [Kill/Delete Sexp Backward (`ctrl+alt+backspace`) deletes the whole comment instead of a word](https://github.com/BetterThanTomorrow/calva/issues/3338)

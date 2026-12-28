@@ -27,6 +27,17 @@
         "The nREPL message id is dropped")
     (is (= "For input string: \"abc\"" (:message root)))))
 
+(deftest cause-data-color-codes
+  (is (= {:class "x" :message "expected 1" :data "{:actual 2}" :stacktrace []}
+         (sut/cause-data {:class "x"
+                          :message "expected \u001b[33m1\u001b[0m"
+                          :data "{:actual \u001b[1;31m2\u001b[m}"
+                          :stacktrace []}))
+      "The message and the ex-data read without the terminal's color codes")
+  (is (= {:class "x" :message nil :stacktrace []}
+         (sut/cause-data {:class "x" :message [] :stacktrace []}))
+      "A cause without them is as it was"))
+
 (deftest error-entry
   (let [entry (sut/error-entry {:id "e1"
                                 :error/text "Execution error"

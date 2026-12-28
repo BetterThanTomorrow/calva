@@ -10,6 +10,7 @@ import * as formatter from '../calva-fmt/src/format';
 import * as namespace from '../namespace';
 import * as config from '../config';
 import * as replHistory from './repl-history';
+import * as replWindowFile from './repl-window-file';
 import * as docMirror from '../doc-mirror/index';
 import * as codelense from '../providers/codelense';
 import * as replSession from '../nrepl/repl-session';
@@ -88,10 +89,6 @@ function getDocUri(projectRootUri?: vscode.Uri): vscode.Uri {
     _docUri = computeDocUri(projectRootUri);
   }
   return _docUri;
-}
-
-function getDocDir(): vscode.Uri {
-  return vscode.Uri.joinPath(getDocUri(), '..');
 }
 
 type SessionInfo = {
@@ -382,68 +379,42 @@ export function registerOutputWindowActiveWatcher(context: vscode.ExtensionConte
 
 export async function clearReplWindowDoc() {
   resultsBuffer = [];
-  const docUri = getDocUri();
-  await vscode.workspace.fs.createDirectory(getDocDir());
-  let doc: vscode.TextDocument;
-  try {
-    doc = await vscode.workspace.openTextDocument(docUri);
-  } catch {
-    await util.writeTextToFile(docUri, '');
-    doc = await vscode.workspace.openTextDocument(docUri);
-  }
-
-  let success = false;
-  let attempts = 0;
-  while (!success && attempts < 50) {
-    attempts++;
-    const edit = new vscode.WorkspaceEdit();
-    const fullRange = new vscode.Range(doc.positionAt(0), doc.positionAt(Infinity));
-    edit.replace(docUri, fullRange, '');
-    success = await vscode.workspace.applyEdit(edit);
-    if (success) {
-      await doc.save();
-    } else {
-      // Re-load the document to obtain the latest version/state
-      doc = await vscode.workspace.openTextDocument(docUri);
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  }
+  await replWindowFile.replace(getDocUri(), '');
 }
 
-export async function initReplWindowDoc(projectRootUri?: vscode.Uri): Promise<vscode.TextDocument> {
+/**
+ * Writes the greeting the first time it is called, and opens what the settings say to open on a
+ * connect. The REPL window itself is only opened when a setting says so.
+ */
+export async function initReplWindowDoc(projectRootUri?: vscode.Uri): Promise<void> {
   const docUri = getDocUri(projectRootUri);
-  await vscode.workspace.fs.createDirectory(getDocDir());
-  let doc: vscode.TextDocument;
-  try {
-    doc = await vscode.workspace.openTextDocument(docUri);
-  } catch (e) {
-    await util.writeTextToFile(docUri, '');
-    doc = await vscode.workspace.openTextDocument(docUri);
+  if (!isInitialized) {
+    await writeGreetingAndRegister(docUri);
   }
   if (config.getConfig().autoOpenREPLWindow) {
-    const resultsEditor = await vscode.window.showTextDocument(doc, getViewColumn(), true);
+    const resultsEditor = await revealReplWindowDoc(true);
     const firstPos = resultsEditor.document.positionAt(0);
-    const lastPos = doc.positionAt(Infinity);
+    const lastPos = resultsEditor.document.positionAt(Infinity);
     resultsEditor.selections = [new vscode.Selection(lastPos, lastPos)];
     resultsEditor.revealRange(new vscode.Range(firstPos, firstPos));
   }
   if (config.getConfig().autoOpenResultOutputDestination) {
     void output.showResultOutputDestination(true);
   }
-  if (isInitialized) {
-    return doc;
-  }
+}
 
+async function writeGreetingAndRegister(docUri: vscode.Uri): Promise<void> {
   const greetings = `${resultsOutputUtil.formatAsLineComments(
     START_GREETINGS
   )}\n\n${resultsOutputUtil.formatAsLineComments(
     CLJ_CONNECT_GREETINGS
   )}${outputDestinationSettingMessage()}\n\n`;
-  const edit = new vscode.WorkspaceEdit();
-  const fullRange = new vscode.Range(doc.positionAt(0), doc.positionAt(Infinity));
-  edit.replace(docUri, fullRange, greetings);
-  await vscode.workspace.applyEdit(edit);
-  void doc.save();
+  try {
+    await replWindowFile.replace(docUri, greetings);
+  } catch (e) {
+    // Connecting goes on without the greeting
+    console.error('Failed writing the greeting to the REPL window file', e);
+  }
 
   registerReplWindowDocSubscriptions();
 
@@ -454,23 +425,23 @@ export async function initReplWindowDoc(projectRootUri?: vscode.Uri): Promise<vs
 
   replHistory.resetState();
   isInitialized = true;
-  return doc;
 }
 
-export async function openReplWindowDoc(): Promise<vscode.TextDocument> {
+export function openReplWindowDoc(): Promise<vscode.TextDocument> {
+  return replWindowFile.openDocument(getDocUri());
+}
+
+/** Returns the location after the last character in the REPL window, without opening the window. */
+export async function getEndLocation(): Promise<vscode.Location> {
   const docUri = getDocUri();
-  try {
-    return await vscode.workspace.openTextDocument(docUri);
-  } catch {
-    await vscode.workspace.fs.createDirectory(getDocDir());
-    await util.writeTextToFile(docUri, '');
-    return await vscode.workspace.openTextDocument(docUri);
-  }
+  return new vscode.Location(docUri, await replWindowFile.getEndPosition(docUri));
 }
 
-export function revealReplWindowDoc(preserveFocus = true) {
-  return openReplWindowDoc().then((doc) => {
-    return vscode.window.showTextDocument(doc, getViewColumn(), preserveFocus);
+export function revealReplWindowDoc(preserveFocus = true): Promise<vscode.TextEditor> {
+  return replWindowFile.show(getDocUri(), {
+    viewColumn: getViewColumn(),
+    preserveFocus,
+    preview: false,
   });
 }
 
@@ -528,10 +499,9 @@ export function appendCurrentTopLevelForm() {
 
 export async function lastLineIsEmpty(): Promise<boolean> {
   try {
-    const doc = await vscode.workspace.openTextDocument(getDocUri());
-    return util.lastLineIsEmpty(doc);
+    return (await getEndLocation()).range.start.character === 0;
   } catch (error) {
-    console.error('Failed opening REPL window doc', error);
+    console.error('Failed reading the REPL window file', error);
   }
 }
 
@@ -554,19 +524,25 @@ function registerReplWindowDocSubscriptions() {
   state.extensionContext.subscriptions.push(subOpen);
 }
 
-async function writeToReplWindowDoc({ text, onAppended }: ResultsBufferEntry): Promise<void> {
+async function writeToReplWindowDoc({
+  text,
+  onAppended,
+  onFailed,
+}: ResultsBufferEntry): Promise<void> {
   const docUri = getDocUri();
-  const doc = await vscode.workspace.openTextDocument(docUri);
-  const insertPosition = doc.positionAt(Infinity);
-  const edit = new vscode.WorkspaceEdit();
-  const editText = util.stripAnsi(text);
-  edit.insert(docUri, insertPosition, editText);
-  if (!((await vscode.workspace.applyEdit(edit)) && (await doc.save()))) {
+  let written: replWindowFile.WrittenRange | undefined;
+  try {
+    written = await replWindowFile.append(docUri, util.stripAnsi(text));
+  } catch (e) {
+    console.error('Error writing to the REPL window file:', e);
+  }
+  if (!written) {
+    onFailed?.();
     return;
   }
   onAppended?.(
-    new vscode.Location(docUri, insertPosition),
-    new vscode.Location(docUri, doc.positionAt(Infinity))
+    new vscode.Location(docUri, written.start),
+    new vscode.Location(docUri, written.end)
   );
   const editors = visibleReplWindowEditors();
   editors.forEach((editor) => {
@@ -580,6 +556,8 @@ export type ResultsBuffer = ResultsBufferEntry[];
 export type ResultsBufferEntry = {
   text: string;
   onAppended?: OnAppendedCallback;
+  /** Called instead of `onAppended` when the text could not be written. */
+  onFailed?: () => void;
 };
 
 export interface OnAppendedCallback {
@@ -624,14 +602,18 @@ async function flushOutput() {
 let lastAppended = '';
 
 /* If something must be done after a particular edit, use the onAppended callback. */
-export function append(text: string, onAppended?: OnAppendedCallback): void {
+export function append(text: string, onAppended?: OnAppendedCallback, onFailed?: () => void): void {
   lastAppended = text;
-  resultsBuffer.push({ text, onAppended });
+  resultsBuffer.push({ text, onAppended, onFailed });
   void flushOutput();
 }
 
-export function appendLine(text = '', onAppended?: OnAppendedCallback): void {
-  append(`${text}\n`, onAppended);
+export function appendLine(
+  text = '',
+  onAppended?: OnAppendedCallback,
+  onFailed?: () => void
+): void {
+  append(`${text}\n`, onAppended, onFailed);
 }
 
 export function discardPendingPrints(): void {
@@ -693,9 +675,7 @@ export async function appendPrompt() {
   const prompt = getPrompt();
   if (!lastAppended.trimEnd().endsWith(prompt.trimEnd())) {
     return new Promise<void>((resolve) => {
-      appendLine(getPrompt(), () => {
-        resolve();
-      });
+      appendLine(getPrompt(), () => resolve(), resolve);
     });
   }
 }

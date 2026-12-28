@@ -79,4 +79,27 @@ describe('output destinations', () => {
         .toStrictEqual(['./log.txt']);
     });
   });
+  describe('messageForDestination', () => {
+    const red = '\u001b[31m';
+    const reset = '\u001b[0m';
+    const message = `(missing ${red}""${reset})`;
+
+    it('keeps ANSI color codes for the terminal, which renders them', () => {
+      expectLib.expect(outputDestinations.messageForDestination('terminal', message)).toBe(message);
+    });
+
+    it('strips ANSI color codes for destinations that would print them as text', () => {
+      for (const dest of ['repl-window', 'output-channel', 'output-view', 'output-sidebar']) {
+        expectLib
+          .expect(outputDestinations.messageForDestination(dest, message))
+          .toBe('(missing "")');
+      }
+    });
+
+    it('leaves a message without ANSI codes as it is', () => {
+      expectLib
+        .expect(outputDestinations.messageForDestination('output-view', '{:a 1}'))
+        .toBe('{:a 1}');
+    });
+  });
 });

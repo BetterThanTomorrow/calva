@@ -48,6 +48,7 @@
 (defn- add-tree-methods!
   "Gives the element `el` the methods that find, add and remove elements around it, and returns it."
   [^js el]
+  (js/Object.defineProperty el "childNodes" #js {:get #(.-children el)})
   (js/Object.defineProperty el "lastElementChild" #js {:get #(last (child-elements el))})
   (js/Object.defineProperty el "lastChild" #js {:get #(last (.-children el))})
   (js/Object.defineProperty el "textContent"
@@ -79,10 +80,26 @@
   (set! (.-querySelector el) (fn [selector] (first (filter #(matches? % selector) (descendant-elements el)))))
   el)
 
+(defn- add-class-list!
+  "Gives the element `el` its `classList`, with the classes in `names`, and its `className`."
+  [^js el]
+  (let [class-names #js []]
+    (js/Object.defineProperty el "className"
+                              #js {:get (fn [] (.join class-names " "))
+                                   :set (fn [names]
+                                          (.splice class-names 0 (.-length class-names))
+                                          (run! #(.push class-names %) (string/split names #" ")))})
+    (set! (.-classList el) #js {:names class-names
+                                :add (fn [& names] (run! #(.push class-names %) names))
+                                :contains (fn [class-name] (.includes class-names class-name))
+                                :remove (fn [& names]
+                                          (run! #(when (.includes class-names %)
+                                                   (.splice class-names (.indexOf class-names %) 1))
+                                                names))})))
+
 (defn- create-element
   [tag]
-  (let [class-names #js []
-        attributes #js {}
+  (let [attributes #js {}
         style #js {}
         children #js []
         el #js {}]
@@ -96,13 +113,7 @@
                                             (set! (.-parentNode (aget children i)) nil))
                                           (.splice children 0 (.-length children)))})
     (set! (.-tagName el) (.toUpperCase tag))
-    (set! (.-classList el) #js {:names class-names
-                                :add (fn [& names] (run! #(.push class-names %) names))
-                                :contains (fn [class-name] (.includes class-names class-name))
-                                :remove (fn [& names]
-                                          (run! #(when (.includes class-names %)
-                                                   (.splice class-names (.indexOf class-names %) 1))
-                                                names))})
+    (add-class-list! el)
     (set! (.-attributes el) attributes)
     (set! (.-style el) style)
     (set! (.-dataset el) #js {})

@@ -322,6 +322,10 @@ interface CljFmtConfig {
   'remove-multiple-non-indenting-spaces?'?: boolean;
 }
 
+/** True if the cursor is at one of the ends of the form, or between the form and its metadata. */
+const isAtForm = (cursor: tokenCursor.LispTokenCursor, index: number, formRange: number[]) =>
+  formRange.includes(index) || cursor.prevSexpIsMetadata();
+
 /** [Start,end] of the range to reformat around the cursor, with special cases:
  * - Undefined if not within a top-level form.
  * - Undefined if the form to reformat would be a top-level form that is indented.
@@ -375,7 +379,7 @@ function _calculateFormatRange(
         }
       }
     }
-    if (rangeForCurrentForm.includes(index)) {
+    if (isAtForm(cursor, index, rangeForCurrentForm)) {
       return rangeForCurrentForm;
     }
   }

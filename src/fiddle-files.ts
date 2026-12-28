@@ -172,7 +172,7 @@ export async function evaluateFiddleForSourceFile() {
     await evaluate.evaluateInOutputWindow(code, sessionKey, ns, {
       nsForm,
     });
-    await output.replWindowAppendPrompt();
+    void output.replWindowAppendPrompt();
   } catch (e) {
     openFiddleForSourceFile();
   }

@@ -658,7 +658,6 @@ async function executeJackIn(
   inspector.revealOnConnect();
   await outputWindow.initReplWindowDoc(projectRootUri);
   output.appendLineOtherOut('Jacking in...');
-  await outputWindow.openReplWindowDoc();
 
   let projectConnectSequence: connectSequences.ReplConnectSequence = connectSequence;
   if (!projectConnectSequence) {

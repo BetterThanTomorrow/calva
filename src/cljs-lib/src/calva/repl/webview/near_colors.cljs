@@ -3,7 +3,7 @@
    without its spans, which are most of a full page's nodes. The viewport observer reports which blocks are
    near. A far block keeps its spans while it holds printed code's editor or the selection reaches into it."
   (:require
-   [calva.repl.webview.code-highlight :as code-highlight]
+   [calva.repl.webview.printed-code.block-folds :as block-folds]
    [calva.repl.webview.printed-code.editor :as printed-code-editor]))
 
 (defn- reports
@@ -52,24 +52,20 @@
   (or (some->> (printed-code-editor/open-code) (.contains block))
       (selection-reaches? block)))
 
-(defn- spans?
-  [^js code]
-  (some? (.querySelector code "span")))
-
 (defn- color-code!
   "Draws the spans of the `code` element with the colors it was last drawn with, when the grammar colored it
    and it is drawn without them."
   [^js code]
   (when (and (= "grammar" (.. code -dataset -highlighted))
-             (not (spans? code)))
+             (not (block-folds/colored? code)))
     (when-let [{:keys [ranges marks]} (printed-code-editor/drawn-colors code)]
-      (code-highlight/set-spans! code (.-textContent code) ranges marks))))
+      (block-folds/set-code! code ranges marks))))
 
 (defn- uncolor-code!
-  "Draws the `code` element as its text, without its spans."
+  "Draws the `code` element as its text, without the spans of its colors."
   [^js code]
-  (when (spans? code)
-    (set! (.-textContent code) (.-textContent code))))
+  (when (block-folds/colored? code)
+    (block-folds/set-code! code)))
 
 (defn- codes
   [^js block]
@@ -107,7 +103,7 @@
   [^js code ranges marks]
   (let [block (output-block code)]
     (cond
-      (or (nil? block) (near? block)) (code-highlight/set-spans! code (.-textContent code) ranges marks)
+      (or (nil? block) (near? block)) (block-folds/set-code! code ranges marks)
       (kept? block) (do (.add !kept block)
-                        (code-highlight/set-spans! code (.-textContent code) ranges marks))
+                        (block-folds/set-code! code ranges marks))
       :else (uncolor-code! code))))

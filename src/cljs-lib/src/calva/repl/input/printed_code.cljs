@@ -3,10 +3,9 @@
    selections in each view, the keys it leaves to VS Code, its brackets and guides at its cursors, and
    Paredit's moves and selections in it."
   (:require
-   [calva.repl.input.command-keys :as command-keys]
-   [calva.repl.input.focus :as focus]
    [calva.repl.input.highlighting :as highlighting]
    [calva.repl.input.host :as host]
+   [calva.repl.input.page-keys :as page-keys]
    [calva.repl.input.records :as records]))
 
 (defonce ^{:doc "The document of the printed code in each view, `{:text :doc}` by view id."}
@@ -22,11 +21,6 @@
       (let [doc (host/document record)]
         (swap! !documents assoc id {:text text :doc doc})
         doc))))
-
-(defn- command-keys-for
-  [{:repl-input/keys [keybindings] :as state} record]
-  (command-keys/command-keys keybindings
-                             (command-keys/context state record focus/printed-code-focused-context)))
 
 (defn- brackets
   "The brackets of `doc`, with the active guides and the brackets matched at its cursors, when its `text` is
@@ -45,7 +39,7 @@
           doc (document record)
           with-contexts (assoc record :repl-input/cursor-contexts (js->clj (.cursorContexts ^js @host/!adapter doc)))
           derived (assoc with-contexts
-                         :repl-input/command-keys (command-keys-for state with-contexts)
+                         :repl-input/command-keys (page-keys/printed-code-keys state with-contexts)
                          :repl-input/brackets (brackets state text doc))]
       (swap! host/!state assoc-in [:printed-code/records id] derived)
       (when (= id (:printed-code/focused @host/!state))
@@ -148,18 +142,13 @@
                       (throw e)))))
       (js/Promise.resolve nil))))
 
-(defn- settings-changed?
-  [before after]
-  (not= (select-keys before [:repl-input/settings :repl-input/keybindings :repl-input/connected?])
-        (select-keys after [:repl-input/settings :repl-input/keybindings :repl-input/connected?])))
-
 (defn init!
   "Derives the printed code's records anew when the settings, the keybindings or the connection change, and
    forgets a view's printed code when the view goes."
   []
   (add-watch host/!state ::settings
              (fn [_ _ before after]
-               (when (settings-changed? before after)
+               (when (page-keys/changed? before after)
                  (run! derive! (keys (:printed-code/records after))))))
   (add-watch host/!views ::views
              (fn [_ _ before after]

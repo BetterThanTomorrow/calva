@@ -1,11 +1,11 @@
 (ns calva.repl.webview.core
   (:require
    [calva.repl.input.brackets :as brackets]
-   [calva.repl.input.command-keys :as command-keys]
    [calva.repl.input.config :as config]
    [calva.repl.input.highlighting :as highlighting]
    [calva.repl.input.host :as input-host]
    [calva.repl.input.messages :as input-messages]
+   [calva.repl.input.page-keys :as page-keys]
    [calva.repl.input.printed-code :as printed-code]
    [calva.repl.webview.code-tokens :as code-tokens]
    [calva.repl.webview.greeting :as greeting]
@@ -524,27 +524,48 @@
    views to each of the `webview-hosts`."
   [webview-hosts]
   (when-let [vscode-context @util/vscode-context]
-    (.then (config/read-user-keybindings+ vscode-context)
-           (fn [user-keybindings]
-             (let [message {:command/name "keybindings-note"
-                            :keybindings-note/custom (command-keys/output-views-custom-keybindings
-                                                      (config/manifest-keybindings vscode-context)
-                                                      user-keybindings)}]
-               (run! #(post-message-to-webview % message) webview-hosts))))))
+    (.then (config/output-views-custom-keybindings+ vscode-context)
+           (fn [custom]
+             (run! #(post-message-to-webview % {:command/name "keybindings-note"
+                                                :keybindings-note/custom custom})
+                   webview-hosts)))))
+
+(defn- settings-messages
+  "Returns the messages that give a page the settings that its HTML had when it was made."
+  []
+  [{:command/name "set-word-wrap" :word-wrap (word-wrap?)}
+   {:command/name "set-base-font-scale" :scale (get-output-views-font-scale-setting)}
+   {:command/name "set-image-display" :image-display (image-display)}
+   (assoc (accessibility-support) :command/name "set-accessibility-support")
+   {:command/name "set-max-output-characters" :max-output-characters (max-output-characters)}])
+
+(defn- replay-output-log!
+  "Posts the page in `webview-host` what the output log has for the Output view `view-id`, after a clear, since
+   the page may have got some of it while it loaded."
+  [^js webview-host view-id]
+  (run! #(post-message-to-webview webview-host %)
+        (cons {:command/name "clear-output-view"} (output-log/messages view-id))))
 
 (defn- page-loaded!
   [^js webview-host view-id]
   (trail/log! (str view-id " page loaded"))
   (printed-code/forget! view-id)
-  (post-message-to-webview webview-host (input-host/enabled-message view-id))
+  (run! #(post-message-to-webview webview-host %)
+        (conj (settings-messages)
+              (input-host/enabled-message view-id)
+              (page-keys/output-chords-message @input-host/!state view-id)))
+  (set-code-theme! {} {:color-theme-kind (.. ^js @util/vscode -window -activeColorTheme -kind)
+                       :webview-panel webview-host})
+  (replay-output-log! webview-host view-id)
+  (input-host/load-keybindings!)
   (post-keybindings-note! [webview-host]))
 
 (defn listen-for-page-loaded!
   "Each time the page in `webview-host`, the Output view `view-id`, has loaded, logs a trail line, forgets the
-   printed code of the page before, posts the page whether the REPL Input is on, which the page misses when
-   the setting changed before it listened, and the greeting's note about the user's keybindings. When the
-   page asks to read the keybindings again, reads them for the REPL Inputs and printed code, and posts the
-   note to every view."
+   printed code of the page before, posts the page the settings, whether the REPL Input is on, the chords, the
+   code theme, the view's output from the output log, and the greeting's note about the user's keybindings,
+   and reads the keybindings again. VS Code loads the page again when the view moves to another window. When
+   the page asks to read the keybindings again, does that, and posts the note to every view."
   [^js webview-host view-id]
   (when-let [webview (some-> webview-host .-webview)]
     (when (fn? (.-onDidReceiveMessage webview))
@@ -585,18 +606,11 @@
 
 (defn ensure-output-view-panel
   []
-  (if-let [webview-panel @output-view-webview-panel]
-    webview-panel
-    (let [context {:env/is-debug (:is-debug util/env)
-                   :vscode/vscode @util/vscode
-                   :vscode/context @util/vscode-context}
-          webview-panel (create-repl-output-webview-panel context)
-          active-color-theme-kind (.. ^js @util/vscode -window -activeColorTheme -kind)]
-      (reset! output-view-webview-panel webview-panel)
-      (set-code-theme! context {:color-theme-kind active-color-theme-kind
-                                :webview-panel webview-panel})
-      (run! #(post-message-to-webview webview-panel %) (output-log/messages "output-view"))
-      webview-panel)))
+  (or @output-view-webview-panel
+      (let [context {:env/is-debug (:is-debug util/env)
+                     :vscode/vscode @util/vscode
+                     :vscode/context @util/vscode-context}]
+        (reset! output-view-webview-panel (create-repl-output-webview-panel context)))))
 
 (defn ^:export show-repl-output-webview-panel
   [preserve-focus?]

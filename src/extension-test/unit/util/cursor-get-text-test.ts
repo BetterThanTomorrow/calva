@@ -55,6 +55,11 @@ describe('get text', () => {
         .expect(getText.currentTopLevelDefined(a, a.selections[0].active))
         .toEqual([range, b.model.getText(...range)]);
     });
+
+    it('Finds top level function when function has #^ metadata', () => {
+      const a = textNotation.docFromTextNotation('(def #^{:some :thing} a-test (baz |gaz))');
+      expectLib.expect(getText.currentTopLevelDefined(a)[1]).toEqual('a-test');
+    });
   });
 
   describe('getTopLevelForm', () => {

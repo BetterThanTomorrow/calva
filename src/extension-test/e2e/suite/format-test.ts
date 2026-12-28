@@ -132,6 +132,13 @@ suite(suiteName, () => {
     );
   });
 
+  mocha.it('should format only the form when the cursor is after its metadata', async () => {
+    assert.equal(
+      await reformatUsingActiveEditor('^{:a 1}|•(foo•1)••(bar•2)'),
+      '^{:a 1}|•(foo•  1)••(bar•2)'
+    );
+  });
+
   mocha.it('should not remove a single blank line', async () => {
     assert.equal(
       await reformatUsingActiveEditor('(defn bar• |   [x]••    baz)'),

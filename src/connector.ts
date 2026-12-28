@@ -1621,7 +1621,6 @@ async function standaloneConnect(
 ) {
   await outputWindow.initReplWindowDoc(projectRootUri);
   inspector.revealOnConnect();
-  await outputWindow.openReplWindowDoc();
 
   if (connectSequence) {
     output.appendLineOtherOut(`Connecting ...`);
@@ -1883,7 +1882,6 @@ export async function connectNonProjectREPLCommand(context: vscode.ExtensionCont
   );
   inspector.revealOnConnect();
   await outputWindow.initReplWindowDoc(projectRootUri);
-  await outputWindow.openReplWindowDoc();
 
   if (connectSequence) {
     output.appendLineOtherOut(`Connecting ...`);

@@ -1,3 +1,4 @@
+import { stopClient } from './stop-client';
 import * as project_utils from '../../project-root';
 import * as downloader from '../client/downloader';
 import * as defs from '../definitions';
@@ -73,14 +74,6 @@ const pickClient = async (clients: defs.LspClientStore) => {
   return selected_client?.label;
 };
 
-const stopClient = (clients: defs.LspClientStore, id: string) => {
-  const client = clients.get(id);
-  clients.delete(id);
-  return client?.client.stop().catch((err) => {
-    console.error(`Failed to stop client ${id}`, err);
-  });
-};
-
 const stopHandler = async (clients: defs.LspClientStore, uri?: string) => {
   if (uri) {
     void stopClient(clients, uri);
@@ -104,9 +97,11 @@ const restartHandler = async (
   }
 
   const client = clients.get(id);
-  await stopClient(clients, id);
-  clients.delete(id);
+  if (!client) {
+    return;
+  }
 
+  await stopClient(clients, id);
   await startHandler(client.uri);
 };
 

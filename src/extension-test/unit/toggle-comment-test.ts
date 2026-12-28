@@ -115,6 +115,15 @@ describe('toggleLineComment', () => {
         '(do•  <;; (prn "a")•  ;; (prn "b")<•  )'
       );
     });
+
+    it('comments metadata on lines of its own', async () => {
+      expect((await toggled('|^{:doc "x"•  :b 1}|•(ns foo•  (:require bar))')).notation).toBe(
+        '|;; ^{:doc "x"•;;   :b 1}|•(ns foo•  (:require bar))'
+      );
+      expect((await toggled('(ns |^{:a 1•     :b 2}|•  foo)')).notation).toBe(
+        '(ns |;; ^{:a 1•    ;;  :b 2}|•  foo)'
+      );
+    });
   });
 
   describe('with several cursors', () => {

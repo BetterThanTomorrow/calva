@@ -59,8 +59,10 @@
                                             [:printed-code/fx.set-forms (get-in payload [:brackets :brackets])]]))
 
     :printed-code/ax.set-command-keys
-    {:uf/db db
-     :uf/fxs [[:printed-code/fx.set-command-keys (input-keys/command-keys payload)]]}
+    (let [{:keys [chords] :as command-keys} (input-keys/command-keys payload)]
+      {:uf/db db
+       :uf/fxs [[:printed-code/fx.set-command-keys command-keys]
+                [:chords/fx.set-chord-starts :printed-code chords]]})
 
     :printed-code/ax.focus
     {:uf/db db

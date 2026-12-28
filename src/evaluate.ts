@@ -931,7 +931,7 @@ async function loadFileCommand(fileArg?: unknown) {
       sessionKey,
       who
     );
-    await output.replWindowAppendPrompt();
+    void output.replWindowAppendPrompt();
     return result;
   } else {
     if (silent) {
@@ -1195,8 +1195,7 @@ function instrumentTopLevelForm() {
 }
 
 async function evaluateInOutputWindow(code: string, sessionType: string, ns: string, options) {
-  const outputDocument = await replWindow.openReplWindowDoc();
-  const evalPos = outputDocument.positionAt(outputDocument.getText().length);
+  const { uri, range } = await replWindow.getEndLocation();
   try {
     // When sessionType is explicitly provided, use it directly without routing
     // Otherwise, use the routing logic to determine the session
@@ -1213,12 +1212,12 @@ async function evaluateInOutputWindow(code: string, sessionType: string, ns: str
 
     return await evaluateCodeUpdatingUI(code, {
       ...options,
-      filePath: outputDocument.fileName,
+      filePath: uri.fsPath,
       session,
       ns,
       nsForm: options.nsForm ?? `(in-ns '${ns})`,
-      line: evalPos.line,
-      column: evalPos.character,
+      line: range.start.line,
+      column: range.start.character,
     });
   } catch (e) {
     output.appendLineOtherErr('Evaluation failed.', { who: 'ui' });

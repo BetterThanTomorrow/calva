@@ -1,4 +1,5 @@
 // This file contains type definitions related to the language server protocol
+import { ChildProcess } from 'child_process';
 import * as vscode_lsp from 'vscode-languageclient/node';
 import * as vscode from 'vscode';
 
@@ -50,6 +51,8 @@ export type LspClient = {
   id: string;
   uri: vscode.Uri;
   client: vscode_lsp.LanguageClient;
+  started: Promise<void>;
+  serverProcess: Promise<ChildProcess>;
   status: LspStatus;
 };
 export type LspClientStore = Map<string, LspClient>;
