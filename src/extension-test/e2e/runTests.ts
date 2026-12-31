@@ -1,6 +1,6 @@
 import * as path from 'path';
 import * as cp from 'child_process';
-import * as globLib from 'glob';
+import * as fs from 'fs';
 
 import * as testElectron from '@vscode/test-electron';
 
@@ -44,7 +44,7 @@ async function main() {
     // Check if filter matches any files before launching VS Code
     if (testFilters.length > 0) {
       const testsRoot = path.resolve(__dirname, 'suite');
-      const allFiles = await globLib.glob('**/**-test.js', { cwd: testsRoot });
+      const allFiles = fs.readdirSync(testsRoot).filter((file) => file.endsWith('-test.js'));
       const matchingFiles = allFiles.filter((filePath) =>
         testFilters.some((filterToken) =>
           filePath.toLowerCase().includes(filterToken.toLowerCase())

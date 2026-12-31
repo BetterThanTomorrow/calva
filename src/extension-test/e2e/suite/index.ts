@@ -1,8 +1,8 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import Mocha = require('mocha');
 
 export async function run(): Promise<void> {
-  const { glob } = await import('glob');
   // Create the mocha test
   const mocha = new Mocha({
     ui: 'tdd',
@@ -16,13 +16,12 @@ export async function run(): Promise<void> {
     },
   });
 
-  const testsRoot = path.resolve(__dirname, '..');
   const filtersRaw = process.env.CALVA_E2E_SUITE_FILTER ?? '';
   const filters = filtersRaw
     .split(',')
     .map((token) => token.trim())
     .filter((token) => token.length > 0);
-  const files = await glob('**/**-test.js', { cwd: testsRoot });
+  const files = fs.readdirSync(__dirname).filter((file) => file.endsWith('-test.js'));
   const filteredFiles =
     filters.length === 0
       ? files
@@ -30,7 +29,7 @@ export async function run(): Promise<void> {
           filters.some((filterToken) => filePath.toLowerCase().includes(filterToken.toLowerCase()))
         );
 
-  filteredFiles.forEach((f) => mocha.addFile(path.resolve(testsRoot, f)));
+  filteredFiles.forEach((f) => mocha.addFile(path.resolve(__dirname, f)));
 
   console.log('E2E suites selected:', filteredFiles);
 
